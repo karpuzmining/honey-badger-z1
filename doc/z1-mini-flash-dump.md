@@ -33,11 +33,11 @@ Stock I2C runs at 100 kHz. This tree still uses the inherited 400 kHz master clo
 - PAGE 0
 - `IC_DEVICE_ID` register `0xAD`, expected value `0x49D22800`
 - `VOUT_COMMAND` register `0x21`, written as millivolts
-- Voltage read register `0x8D`, signed millivolts
+- `READ_VOUT` register `0x8B`, signed millivolts (confirmed from stock `ISL68127::getVoltage`; `0x8D` is `READ_TEMPERATURE_1`)
 - Allowed range in the stock object: 0.70 V to 1.20 V
 - Default voltage 780 mV
 
-Honey Badger currently detects the regulator and can read VOUT. It does not raise the core voltage, and it holds GPIO 10 low.
+Honey Badger detects the regulator and reads VOUT via `0x8B`. It keeps core voltage at 0 V and holds GPIO 10 high (active-low disabled, matching stock `initBoard`: level `1` = buck off, level `0` = buck on).
 
 ### EMC2302
 
@@ -68,17 +68,15 @@ Stock board 810 object:
 
 ## Still unknown or unimplemented
 
-- Live FreeRTOS Zcash mining/stratum task loop wiring `zcash_stratum` to `BM1746_send_zcash_header` / `BM1746_poll_rx` and Equihash 200,9 share verification
-- TMP451 / ASIC temperature readback polling in thermal task
-- Full W5500 Ethernet netif, DHCP, and the stock boot-loop around SPI DMA allocation
+- Core-voltage ramp and hardware power sequencing (releasing GPIO 10 low, writing `VOUT_COMMAND`, confirming `READ_VOUT`, then releasing `ASIC_RESET` high) — intentionally kept off behind `CONFIG_HONEY_BADGER_Z1_ENABLE_MINING=n` until verified on hardware
+- Full W5500 Ethernet netif, DHCP, and the stock boot-loop around SPI DMA allocation (Wi-Fi networking is already wired)
 - Display rotation and any board-specific flip
 - Buttons
-- Confirming ISL68127 `READ_VOUT` PMBus command (`0x8B` vs `0x8D`) and GPIO 10 enable polarity under load before enabling core voltage
 
 ## What this tree does with the dump
 
 - Fills board 810 I2C, display, and W5500 pins
-- Holds ASIC reset low and ASIC enable low
+- Holds ASIC reset low and ASIC enable high (active-low disabled)
 - Detects ISL68127 and reads VOUT
 - Initializes EMC2302 at `0x2E`
 - Probes the W5500 version register

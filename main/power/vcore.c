@@ -107,13 +107,16 @@ static void configure_asic_power_enable(GlobalState * GLOBAL_STATE)
     }
 
     if (GLOBAL_STATE->DEVICE_CONFIG.family.id == Z1MINI) {
+        /* Stock Z1 Mini board init proves GPIO 10 is active-low (1 = buck off, 0 = buck on). */
+        gpio_set_level(GPIO_ASIC_ENABLE, 1);
         gpio_config_t enable_conf = {
             .pin_bit_mask = (1ULL << GPIO_ASIC_ENABLE),
             .mode = GPIO_MODE_OUTPUT,
+            .pull_up_en = GPIO_PULLUP_ENABLE,
         };
         gpio_config(&enable_conf);
-        gpio_set_level(GPIO_ASIC_ENABLE, 0);
-        ESP_LOGW(TAG, "Z1 Mini ASIC enable GPIO %d held low until BM1746 mining is implemented", GPIO_ASIC_ENABLE);
+        gpio_set_level(GPIO_ASIC_ENABLE, 1);
+        ESP_LOGW(TAG, "Z1 Mini ASIC enable GPIO %d held high (active-low disabled) until power sequencing is confirmed", GPIO_ASIC_ENABLE);
         return;
     }
 
