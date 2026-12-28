@@ -1,80 +1,87 @@
-# What the Z1 Mini flash dump must answer
+# Z1 Mini flash dump findings
 
-Honey Badger Z1 cannot finish board 810 support from public sources alone. The USB flash backup of Ryan's Vimu Z1 Mini is the next evidence. Until that dump is read, every GPIO assignment below stays unknown.
+The sanitized USB backup of Ryan's Vimu Z1 Mini was read locally. The dump and extracted stock binaries are not stored in this repository.
 
-Do not flash the current tree onto the miner to collect this information.
+Dump SHA-256: `b1e84cc418009346cbf841b61ea5d8e9cf5a9804abbbf57f1976b559ce1663a1`
 
-## Identity already observed
+Stock app: project `esp-miner`, version `1`, ESP-IDF v5.5.3, compiled 11 Dec 2026. Running image is in `factory` at `0x20000`.
 
-- Device: Vimu Z1 Mini
-- MCU: ESP32-S3, 16 MB flash, 8 MB PSRAM
-- ASIC: one BM1746, Zcash Equihash 200,9
-- Board version: 810
-- Hostname: `z1mini`
-- Device model: `Z1MINI`
-- Display: TDisplayS3
-- Ethernet: W5500, plus Wi-Fi
-- Voltage regulator: ISL68127
-- Fan controller: EMC2302, two fans
-- Stock project `esp-miner`, app version `1`, ESP-IDF v5.5.3, compiled 11 Dec 2026
-- Running partition: `factory`
-- Stock settings: 850 MHz, 880 mV
-- `/api/system/asic`: defaultFrequency 800, defaultVoltage 780, absMaxFrequency 925, absMinVoltage 700, absMaxVoltage 1200
-- frequencyOptions: 700, 800, 815, 850, 900, 925
-- voltageOptions: 780, 800, 810, 820, 830, 850, 870, 880, 900
+Do not flash Honey Badger Z1 onto the miner from these notes alone.
 
-## Pin map, all unknown
+## Recovered pin map
 
-Record each item from the dump, a schematic, or a continuity check. Do not guess from Bitaxe, NerdQAxe, LilyGO T-Display-S3, or the unrelated BM1746N1 ESP32 board.
+These assignments come from immediates and constructors in the stock image.
 
-- I2C SDA / SCL for ISL68127, EMC2302, and any temperature sensor
-- ISL68127 I2C address, enable GPIO, enable polarity, and PMBus rail / phase mapping
-- BM1746 UART TX / RX, UART number, reset GPIO, reset polarity
-- BM1746 level shifting, if the ASIC I/O is not 3.3 V
-- W5500 SPI SCLK / MOSI / MISO / CS, plus optional RST and INT
-- TDisplayS3 data, WR, CS, DC, RST, RD, power, and backlight pins
-- Buttons, if any
-- Any ASIC power-enable GPIO separate from ISL68127
+| Function | Pins | Evidence |
+| --- | --- | --- |
+| I2C | SDA GPIO 44, SCL GPIO 43, port 0, 100 kHz | I2C master config stores 44 and 43 |
+| ASIC UART | UART1 TX GPIO 17, RX GPIO 18 | `uart_set_pin(1, 17, 18, -1, -1)` |
+| ASIC reset | GPIO 1, held low after board init | `gpio_reset_pin(1)`, output, level 0 |
+| ASIC enable | GPIO 10, driven high during stock board init | `gpio_set_level(10, 1)` and output config for bit 10 |
+| W5500 SPI | MOSI 13, MISO 12, SCLK 21, CS 16, RST unused, INT unused | W5500 constructor stores those GPIOs; SPI clock 2 MHz |
+| TDisplayS3 | data 39-42 and 45-48, RD 9, PWR 15, WR 8, CS 6, DC 7, RST 5, backlight 38 | i80 bus and panel config immediates |
 
-LilyGO T-Display-S3 modules use a published pinout. That pinout is evidence for the module, not for this miner, until the dump or schematic shows the Z1 Mini uses the same wiring.
+GPIO 12 is W5500 MISO on this board. The inherited Bitaxe plug-sense default of GPIO 12 must stay unused on board 810.
 
-NerdQAxe W5500 and TDisplayS3 drivers can be ported after the Z1 Mini pins match or are substituted. Their current pin tables must not be copied in as board 810 defaults.
+Stock I2C runs at 100 kHz. This tree still uses the inherited 400 kHz master clock.
 
-## ASIC and mining protocol
+## Recovered device bring-up
 
-- BM1746 chip ID / detect sequence
-- UART baud rates for enumerate and run
-- Job frame layout, nonce / solution frame layout, CRC
-- How a 140-byte Zcash PoW header and 32-byte nonce are sent to the chip
-- How a 1344-byte Equihash solution is returned
-- PLL / frequency register programming for the observed MHz table
-- Whether the stock firmware uses the BM13xx `55 AA` framing or a different BM1746 framing
+### ISL68127
 
-Public Zcash consensus values are already in `components/equihash`. They do not replace the chip protocol.
+- I2C address `0x50`
+- PAGE 0
+- `IC_DEVICE_ID` register `0xAD`, expected value `0x49D22800`
+- `VOUT_COMMAND` register `0x21`, written as millivolts
+- Voltage read register `0x8D`, signed millivolts
+- Allowed range in the stock object: 0.70 V to 1.20 V
+- Default voltage 780 mV
 
-## Power, fans, Ethernet, display
+Honey Badger currently detects the regulator and can read VOUT. It does not raise the core voltage, and it holds GPIO 10 low.
 
-- ISL68127 init sequence used by stock firmware
-- EMC2302 I2C address confirmation, currently assumed as the ESP-Miner default `0x2F` only after the dump
-- Fan tach wiring for the two fans
-- Temperature sensor part and address
-- W5500 bring-up order versus the display. Stock Ethernet boot-looped about 18.6 s after boot with `spi_master: setup_dma_priv_buffer: Failed to allocate priv RX buffer`, then `LoadProhibited` at `EXCVADDR 0x00000000`. Internal free heap was about 13 KB. The dump should show SPI DMA, heap, and Ethernet buffer settings.
-- Display driver init and rotation
-- Partition table versus this tree's inherited ESP-Miner layout. Stock ran from `factory`.
+### EMC2302
 
-## Firmware strings worth extracting
+Stock fan init writes I2C address `0x2E`, not the ESP-Miner default `0x2F`. Board 810 uses `0x2E`.
 
-- Board table for version 810
-- GPIO init for I2C, UART, SPI, LCD
-- ISL68127, EMC2302, W5500, TDisplayS3, BM1746
-- Pool / stratum code for Zcash
-- Heap and Ethernet DMA configuration related to the boot-loop
+### BM1746
 
-## After the dump
+- Starts at 115200 baud
+- Stock later switches baud, including a 1,000,000 baud path
+- Frames begin with `55 AA`
+- Chip-ID read command byte `0x52`, length byte `0x05`, CRC5 over the four bytes after the preamble
+- Register `0x0C` is the PLL readback
+- Register `0x1C` is the baud / `bt8d` write
+- TMP451 is read through the ASIC I2C path
 
-1. Fill the board 810 pin map only with assignments the dump or schematic actually shows.
-2. Port W5500, TDisplayS3, and EMC2302 bring-up using those pins.
-3. Write the ISL68127 driver against the observed address and enable pin.
-4. Implement the BM1746 driver from dump evidence, using public Zcash consensus rules for header and solution sizes.
-5. Keep Honey Badger Z1 branding. Preserve upstream license notices.
-6. Build, then test on hardware. Until that test, this firmware stays not ready to flash.
+Job frames, Equihash solution frames, and the exact fast-baud switch are still incomplete. Mining stays off.
+
+### Frequency and voltage tables
+
+Stock board 810 object:
+
+- frequency options: 700, 800, 815, 850, 900, 925 MHz
+- voltage options: 780, 800, 810, 820, 830, 850, 870, 880, 900 mV
+- default 800 MHz and 780 mV
+- limits 925 MHz, 700 mV, 1200 mV
+
+## Still unknown or unimplemented
+
+- BM1746 work packet and 1344-byte solution parsing
+- Fast baud switch sequence beyond the log strings
+- TMP451 / ASIC temperature path
+- Full W5500 Ethernet netif, DHCP, and the stock boot-loop around SPI DMA allocation
+- Display rotation and any board-specific flip
+- Buttons
+- Whether GPIO 10 is active-high enable for the core rail under load
+- Zcash stratum
+
+## What this tree does with the dump
+
+- Fills board 810 I2C, display, and W5500 pins
+- Holds ASIC reset low and ASIC enable low
+- Detects ISL68127 and reads VOUT
+- Initializes EMC2302 at `0x2E`
+- Probes the W5500 version register
+- Sends a BM1746 chip-ID read and leaves mining disabled
+
+This firmware is not ready to flash.

@@ -53,7 +53,8 @@ esp_err_t Thermal_init(DeviceConfig * DEVICE_CONFIG)
         if (DEVICE_CONFIG->pins.i2c == NULL) {
             ESP_LOGW(TAG, "EMC2302 is present, but I2C pins are unknown; skipping fan controller init");
         } else {
-            ESP_RETURN_ON_ERROR(EMC2302_init(), TAG, "Failed to initialise EMC2302");
+            uint8_t emc_addr = (DEVICE_CONFIG->family.id == Z1MINI) ? EMC2302_I2CADDR_Z1MINI : EMC2302_I2CADDR_DEFAULT;
+            ESP_RETURN_ON_ERROR(EMC2302_init_addr(emc_addr), TAG, "Failed to initialise EMC2302");
         }
     }
     if (DEVICE_CONFIG->TMP1075) {

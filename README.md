@@ -40,17 +40,15 @@ The original ESP-Miner readme is kept at [doc/upstream-esp-miner.md](doc/upstrea
 
 ## Status
 
-The imported tree still builds as ESP32-S3 firmware for Bitaxe-class SHA-256 boards. That is the upstream starting point, not Z1 Mini support.
+Board 810 now carries the pin map recovered from the stock flash image. I2C, the TDisplayS3 panel, a W5500 SPI probe, ISL68127 detection, and EMC2302 at address `0x2E` are wired to those pins. ASIC reset and enable stay low, and BM1746 mining stays off.
 
 Still to do for the Z1 Mini:
 
-- Board version 810 hardware definition and pin map
-- BM1746 driver and Equihash job handling
+- BM1746 job and Equihash solution framing
 - Zcash stratum support
-- W5500 Ethernet support
-- T-Display-S3 bring-up for this board
-- ISL68127 and EMC2302 control
-- A firmware image built and tested on the Z1 Mini
+- Full W5500 Ethernet networking
+- Core-voltage and ASIC-reset sequencing for a mining start
+- A firmware image tested on the Z1 Mini
 
 Do not flash this tree onto a Z1 Mini.
 

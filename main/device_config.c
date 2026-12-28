@@ -30,8 +30,8 @@ esp_err_t device_config_init(GlobalState * GLOBAL_STATE)
             ESP_LOGI(TAG, "Device Model: %s", GLOBAL_STATE->DEVICE_CONFIG.family.name);
             ESP_LOGI(TAG, "Board Version: %s", GLOBAL_STATE->DEVICE_CONFIG.board_version);
             ESP_LOGI(TAG, "ASIC: %dx %s (%d cores)", GLOBAL_STATE->DEVICE_CONFIG.family.asic_count, GLOBAL_STATE->DEVICE_CONFIG.family.asic.name, GLOBAL_STATE->DEVICE_CONFIG.family.asic.core_count);
-            if (GLOBAL_STATE->DEVICE_CONFIG.pins.i2c == NULL && GLOBAL_STATE->DEVICE_CONFIG.pins.i80 == NULL) {
-                ESP_LOGW(TAG, "Board %s pin map is incomplete; hardware bring-up stays disabled until the flash dump", GLOBAL_STATE->DEVICE_CONFIG.board_model);
+            if (GLOBAL_STATE->DEVICE_CONFIG.family.id == Z1MINI) {
+                ESP_LOGW(TAG, "Board 810 uses dump-recovered pins. This image is not ready to flash.");
             }
 
             found_default = true;

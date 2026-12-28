@@ -45,9 +45,9 @@ static esp_err_t set_fan_range(uint8_t reg_addr, fan_config_range_t range, uint8
  *
  * @return esp_err_t ESP_OK on success, or an error code on failure.
  */
-esp_err_t EMC2302_init(void)
+esp_err_t EMC2302_init_addr(uint8_t i2c_addr)
 {
-    ESP_RETURN_ON_ERROR(i2c_bitaxe_add_device(EMC2302_I2CADDR_DEFAULT, &EMC2302_dev_handle, TAG), TAG, "Failed to add device");
+    ESP_RETURN_ON_ERROR(i2c_bitaxe_add_device(i2c_addr, &EMC2302_dev_handle, TAG), TAG, "Failed to add device");
 
     ESP_LOGI(TAG, "EMC2302 init");
 
@@ -56,6 +56,11 @@ esp_err_t EMC2302_init(void)
     ESP_RETURN_ON_ERROR(set_fan_range(EMC2302_FAN2_CONFIG1, RNG_500_RPM, &fan2_multiplier), TAG, "Failed to set fan 2 config");
 
     return ESP_OK;
+}
+
+esp_err_t EMC2302_init(void)
+{
+    return EMC2302_init_addr(EMC2302_I2CADDR_DEFAULT);
 }
 
 /**

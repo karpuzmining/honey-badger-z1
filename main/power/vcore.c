@@ -107,7 +107,13 @@ static void configure_asic_power_enable(GlobalState * GLOBAL_STATE)
     }
 
     if (GLOBAL_STATE->DEVICE_CONFIG.family.id == Z1MINI) {
-        ESP_LOGW(TAG, "Skipping Bitaxe ASIC enable GPIO on Z1 Mini: enable pin is unknown");
+        gpio_config_t enable_conf = {
+            .pin_bit_mask = (1ULL << GPIO_ASIC_ENABLE),
+            .mode = GPIO_MODE_OUTPUT,
+        };
+        gpio_config(&enable_conf);
+        gpio_set_level(GPIO_ASIC_ENABLE, 0);
+        ESP_LOGW(TAG, "Z1 Mini ASIC enable GPIO %d held low until BM1746 mining is implemented", GPIO_ASIC_ENABLE);
         return;
     }
 
@@ -154,9 +160,14 @@ esp_err_t VCORE_init(GlobalState * GLOBAL_STATE)
         ESP_RETURN_ON_ERROR(TPS546_init(tps_config), TAG, "TPS546 init failed!");
     }
     if (GLOBAL_STATE->DEVICE_CONFIG.ISL68127) {
-        ESP_LOGW(TAG, "Z1 Mini ISL68127 bring-up is blocked until I2C pins and address are known");
-        (void)ISL68127_init();
-        vcore_initialized = false;
+        esp_err_t isl_err = ISL68127_init();
+        if (isl_err != ESP_OK) {
+            ESP_LOGE(TAG, "ISL68127 init failed: %s", esp_err_to_name(isl_err));
+            vcore_initialized = false;
+            return isl_err;
+        }
+        vcore_initialized = true;
+        ESP_LOGI(TAG, "ISL68127 detected; core voltage stays at the regulator's current output");
         return ESP_OK;
     }
 

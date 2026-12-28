@@ -8,9 +8,8 @@
 typedef struct GlobalState GlobalState;
 
 /*
- * BM1746 bring-up is blocked on the Z1 Mini flash dump.
- * Observed stock settings from /api/system/asic are recorded here.
- * UART framing, chip ID, and pin map are intentionally absent.
+ * Stock Z1 Mini UART is UART1 TX 17 / RX 18 at 115200.
+ * Chip-ID reads use 55 AA framing. Job and solution frames are still unknown.
  */
 
 #define BM1746_OBSERVED_DEFAULT_FREQUENCY_MHZ 800

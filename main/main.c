@@ -24,6 +24,7 @@
 #include "device_config.h"
 #include "connect.h"
 #include "asic_reset.h"
+#include "w5500_probe.h"
 #include "asic_init.h"
 #include "task_monitor.h"
 #include "filesystem.h"
@@ -171,7 +172,8 @@ void app_main(void)
     }
 
     if (GLOBAL_STATE.DEVICE_CONFIG.family.id == Z1MINI) {
-        ESP_LOGW(TAG, "Board 810 selected. Pin map is unknown, so ASIC reset, I2C, display, Ethernet, and mining stay disabled.");
+        ESP_LOGW(TAG, "Board 810 selected. Recovered pins are enabled for I2C, display, and W5500 probe. ASIC reset stays low and mining stays off.");
+        ESP_ERROR_CHECK(asic_hold_reset_low());
     } else {
         ADC_init();
         // Initialize RST pin to low to minimize ASIC power consumption
@@ -190,6 +192,13 @@ void app_main(void)
 
     // wait for I2C to init
     vTaskDelay(100 / portTICK_PERIOD_MS);
+
+    if (GLOBAL_STATE.DEVICE_CONFIG.pins.eth != NULL) {
+        esp_err_t eth_probe = w5500_probe(GLOBAL_STATE.DEVICE_CONFIG.pins.eth);
+        if (eth_probe != ESP_OK) {
+            ESP_LOGW(TAG, "W5500 probe did not confirm the Ethernet chip: %s", esp_err_to_name(eth_probe));
+        }
+    }
 
     if (self_test_init(&GLOBAL_STATE) != ESP_OK) {
         ESP_LOGE(TAG, "Failed to init self test");
@@ -283,7 +292,9 @@ void app_main(void)
 
     if (system_init_ret == ESP_OK) {
         if (asic_initialize(&GLOBAL_STATE, ASIC_INIT_COLD_BOOT, 0) == 0) {
-            if (!GLOBAL_STATE.SELF_TEST_MODULE.is_active) {
+            if (GLOBAL_STATE.DEVICE_CONFIG.family.id == Z1MINI) {
+                ESP_LOGW(TAG, "Z1 Mini mining is disabled; continuing without ASIC jobs");
+            } else if (!GLOBAL_STATE.SELF_TEST_MODULE.is_active) {
                 return;
             }
 

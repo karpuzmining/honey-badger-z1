@@ -4,6 +4,7 @@
 #include "i2c_bitaxe.h"
 
 #define EMC2302_I2CADDR_DEFAULT 0x2F ///< EMC2302-2 default I2C address
+#define EMC2302_I2CADDR_Z1MINI 0x2E  ///< Address used by the Z1 Mini stock image
 #define EMC2302_WHOAMI 0xFD          ///< Chip ID register
 #define EMC2302_MANUFACTURER_ID 0xFE ///< Manufacturer ID
 #define EMC2302_REVISION 0xFF        ///< Chip revision
@@ -54,6 +55,7 @@
 #define _TEMP_LSB 0.125                   ///< single bit value for internal temperature readings
 
 esp_err_t EMC2302_init(void);
+esp_err_t EMC2302_init_addr(uint8_t i2c_addr);
 esp_err_t EMC2302_set_fan_speed(float);
 uint16_t EMC2302_get_fan_speed(void);
 uint16_t EMC2302_get_fan2_speed(void);

@@ -1,32 +1,27 @@
-# Board 810 scaffolding
+# Board 810 support
 
-Board model `810` is the Vimu Z1 Mini. The firmware now recognizes that identity. It does not yet drive the board.
+Board model `810` is the Vimu Z1 Mini. Pin assignments below were recovered from the stock flash image. The dump itself is not in this repository.
 
-## Known without a pin map
+## Pin map
 
-- Family name `Z1MINI`
-- One BM1746
-- EMC2302 present, two fans
-- ISL68127 present
-- W5500 Ethernet present
-- TDisplayS3 present
-- Observed ASIC frequency and voltage tables
+- I2C: SDA GPIO 44, SCL GPIO 43
+- ASIC UART: TX GPIO 17, RX GPIO 18
+- ASIC reset: GPIO 1
+- ASIC enable: GPIO 10
+- W5500: MOSI 13, MISO 12, SCLK 21, CS 16, no RST or INT
+- TDisplayS3: data 39, 40, 41, 42, 45, 46, 47, 48; RD 9; PWR 15; WR 8; CS 6; DC 7; RST 5; backlight 38
 
-## Intentionally unset
+BAP stays unset. GPIO 39 and 40 are LCD data lines on this board.
 
-`Z1_MINI_PINS` leaves I2C, display, and accessory pins null. Selecting board 810 therefore:
+## What board 810 does now
 
-- skips inherited Bitaxe ASIC reset and UART pins
-- skips I2C, regulator, and fan-controller transactions
-- leaves the BM1746 stub returning zero chips
-- keeps the existing warning that this image is not ready to flash
+- Initializes I2C and the ST7789 display path
+- Probes the W5500 over SPI
+- Detects ISL68127 at `0x50` and reads VOUT
+- Initializes EMC2302 at `0x2E`
+- Holds ASIC reset and enable low
+- Leaves BM1746 mining disabled
 
 Default NVS `boardversion` remains `000`, so CI and the inherited Bitaxe build path stay unchanged unless board 810 is selected.
 
-## Files
-
-- `main/device_config.h` board 810 entry
-- `main/device_pins.h` `Z1_MINI_PINS`
-- `components/asic/bm1746.c` stub driver
-- `main/power/ISL68127.c` stub regulator
-- `components/equihash` public Zcash Equihash 200,9 constants
+This image is not ready to flash onto a Z1 Mini.
