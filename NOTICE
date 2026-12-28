@@ -1,0 +1,23 @@
+Honey Badger Z1
+Copyright (C) 2026 Karpuz Mining / Ryan
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU General Public License as published by
+the Free Software Foundation, either version 3 of the License, or
+(at your option) any later version.
+
+This project starts from ESP-Miner:
+https://github.com/bitaxeorg/ESP-Miner
+Imported from commit 9e635c89bc79db466e5b6ba144cc0fd3f255bed7.
+
+ESP-Miner is Copyright its respective authors and is licensed under
+GPL-3.0. The original ESP-Miner readme is preserved in
+doc/upstream-esp-miner.md.
+
+Third-party components retain their own licenses, including:
+- bitcoin-core/secp256k1
+- ibireme/yyjson
+- LVGL and other ESP-IDF / ESP Component Registry dependencies
+
+The display font is Portfolio 6x8 by VileR:
+https://int10h.org/oldschool-pc-fonts/

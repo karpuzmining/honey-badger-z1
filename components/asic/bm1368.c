@@ -1,0 +1,294 @@
+#include "bm_job_packet.h"
+#include "bm1368.h"
+
+#include "crc.h"
+#include "global_state.h"
+#include "serial.h"
+#include "utils.h"
+
+#include "esp_log.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "frequency_transition_bmXX.h"
+#include "pll.h"
+
+#include <stdint.h>
+#include <string.h>
+#include <arpa/inet.h>
+
+#define BM1368_CHIP_ID 0x1368
+#define BM1368_CHIP_ID_RESPONSE_LENGTH 11
+
+#define TYPE_JOB 0x20
+#define TYPE_CMD 0x40
+
+#define GROUP_SINGLE 0x00
+#define GROUP_ALL 0x10
+
+#define CMD_SETADDRESS 0x00
+#define CMD_WRITE 0x01
+#define CMD_READ 0x02
+#define CMD_INACTIVE 0x03
+
+#define MISC_CONTROL 0x18
+#define FAST_UART_CONFIGURATION 0x28
+
+static const register_type_t REGISTER_MAP[256] = {
+    [BM13XX_REG_ERROR_COUNT]    = REGISTER_ERROR_COUNT,
+    [BM13XX_REG_DOMAIN_0_COUNT] = REGISTER_DOMAIN_0_COUNT,
+    [BM13XX_REG_DOMAIN_1_COUNT] = REGISTER_DOMAIN_1_COUNT,
+    [BM13XX_REG_DOMAIN_2_COUNT] = REGISTER_DOMAIN_2_COUNT,
+    [BM13XX_REG_DOMAIN_3_COUNT] = REGISTER_DOMAIN_3_COUNT,
+    [BM13XX_REG_TOTAL_COUNT]    = REGISTER_TOTAL_COUNT,
+};
+
+typedef struct __attribute__((__packed__))
+{
+    uint32_t nonce;                   // 2-5
+    uint8_t midstate_num;             // 6
+    uint8_t chip_slot;                // 7
+    uint16_t version;                 // 8-9
+} bm1368_asic_result_job_t;
+
+typedef struct __attribute__((__packed__))
+{
+    uint32_t value;                   // 2-5
+    uint8_t asic_address;             // 6
+    uint8_t register_address;         // 7
+    uint16_t                  : 16;   // 8-9
+} bm1368_asic_result_cmd_t;
+
+typedef struct __attribute__((__packed__))
+{
+    uint16_t preamble;                // 0-1
+    union {
+        bm1368_asic_result_job_t job; // 2-9
+        bm1368_asic_result_cmd_t cmd; // 2-9
+    };
+    uint8_t crc             : 5;      // 10:0-5
+    uint8_t                 : 2;      // 10:6-7
+    uint8_t is_job_response : 1;      // 10:8
+} bm1368_asic_result_t;
+
+static const char * TAG = "bm1368";
+
+static task_result result;
+
+static uint16_t address_stride;
+
+static void _send_BM1368(uint8_t header, uint8_t * data, uint8_t data_len, bool debug)
+{
+    packet_type_t packet_type = (header & TYPE_JOB) ? JOB_PACKET : CMD_PACKET;
+    uint8_t total_length = (packet_type == JOB_PACKET) ? (data_len + 6) : (data_len + 5);
+
+    if (total_length > 128) {
+        ESP_LOGE(TAG, "Packet length %d exceeds maximum buffer size", total_length);
+        return;
+    }
+
+    uint8_t buf[128];
+
+    buf[0] = 0x55;
+    buf[1] = 0xAA;
+    buf[2] = header;
+    buf[3] = (packet_type == JOB_PACKET) ? (data_len + 4) : (data_len + 3);
+    memcpy(buf + 4, data, data_len);
+
+    if (packet_type == JOB_PACKET) {
+        uint16_t crc16_total = crc16_false(buf + 2, data_len + 2);
+        buf[4 + data_len] = (crc16_total >> 8) & 0xFF;
+        buf[5 + data_len] = crc16_total & 0xFF;
+    } else {
+        buf[4 + data_len] = crc5(buf + 2, data_len + 2);
+    }
+
+    SERIAL_send(buf, total_length, debug);
+}
+
+
+static void _send_chain_inactive(void)
+{
+    unsigned char read_address[2] = {0x00, 0x00};
+    _send_BM1368((TYPE_CMD | GROUP_ALL | CMD_INACTIVE), read_address, 2, BM1368_SERIALTX_DEBUG);
+}
+
+static void _set_chip_address(uint8_t chipAddr)
+{
+    unsigned char read_address[2] = {chipAddr, 0x00};
+    _send_BM1368((TYPE_CMD | GROUP_SINGLE | CMD_SETADDRESS), read_address, 2, BM1368_SERIALTX_DEBUG);
+}
+
+void BM1368_set_version_mask(uint32_t version_mask) 
+{
+    int versions_to_roll = version_mask >> 13;
+    uint8_t version_byte0 = (versions_to_roll >> 8);
+    uint8_t version_byte1 = (versions_to_roll & 0xFF); 
+    uint8_t version_cmd[] = {0x00, 0xA4, 0x90, 0x00, version_byte0, version_byte1};
+    _send_BM1368(TYPE_CMD | GROUP_ALL | CMD_WRITE, version_cmd, 6, BM1368_SERIALTX_DEBUG);
+}
+
+void BM1368_set_hash_counting_number(uint32_t hcn) {
+    uint8_t set_10_hash_counting[6] = {0x00, 0x10, 0x00, 0x00, 0x00, 0x00};
+    set_10_hash_counting[2] = (hcn >> 24) & 0xFF;
+    set_10_hash_counting[3] = (hcn >> 16) & 0xFF;
+    set_10_hash_counting[4] = (hcn >> 8) & 0xFF;
+    set_10_hash_counting[5] = hcn & 0xFF;
+    _send_BM1368((TYPE_CMD | GROUP_ALL | CMD_WRITE), set_10_hash_counting, 6, BM1368_SERIALTX_DEBUG);
+}
+
+float BM1368_send_hash_frequency(float target_freq)
+{
+    uint8_t fb_divider, refdiv, postdiv1, postdiv2;
+    float new_freq;
+    
+    pll_get_parameters(target_freq, 144, 235, &fb_divider, &refdiv, &postdiv1, &postdiv2, &new_freq);
+
+    uint8_t vdo_scale = (fb_divider * FREQ_MULT / refdiv >= 2400) ? 0x50 : 0x40;
+    uint8_t postdiv = (((postdiv1 - 1) & 0xf) << 4) | ((postdiv2 - 1) & 0xf);
+    uint8_t freqbuf[6] = {0x00, 0x08, vdo_scale, fb_divider, refdiv, postdiv};
+
+    _send_BM1368(TYPE_CMD | GROUP_ALL | CMD_WRITE, freqbuf, sizeof(freqbuf), BM1368_SERIALTX_DEBUG);
+
+    ESP_LOGI(TAG, "Setting Frequency to %g MHz (%g)", target_freq, new_freq);
+
+    return new_freq;
+}
+
+uint8_t BM1368_init(GlobalState * GLOBAL_STATE)
+{
+    // set version mask
+    for (int i = 0; i < 4; i++) {
+        BM1368_set_version_mask(BIP320_VERSION_ROLLING_MASK);
+    }
+
+    _send_BM1368(TYPE_CMD | GROUP_ALL | CMD_READ, (uint8_t[]){0x00, 0x00}, 2, false);
+
+    uint16_t asic_count = GLOBAL_STATE->DEVICE_CONFIG.family.asic_count;
+    int chip_counter = count_asic_chips(asic_count, BM1368_CHIP_ID, BM1368_CHIP_ID_RESPONSE_LENGTH);
+
+    if (chip_counter == 0) {
+        return 0;
+    }
+
+    _send_chain_inactive();
+    
+    uint8_t init_cmds[][6] = {
+        {0x00, 0xA8, 0x00, 0x07, 0x00, 0x00},
+        {0x00, 0x18, 0xFF, 0x0F, 0xC1, 0x00},
+        {0x00, 0x3C, 0x80, 0x00, 0x8b, 0x00},
+        {0x00, 0x3C, 0x80, 0x00, 0x80, 0x18},
+        {0x00, 0x14, 0x00, 0x00, 0x00, 0xFF},
+        {0x00, 0x54, 0x00, 0x00, 0x00, 0x03}, //Analog Mux
+        {0x00, 0x58, 0x02, 0x11, 0x11, 0x11}
+    };
+
+    for (int i = 0; i < sizeof(init_cmds) / sizeof(init_cmds[0]); i++) {
+        _send_BM1368(TYPE_CMD | GROUP_ALL | CMD_WRITE, init_cmds[i], 6, false);
+    }
+
+    address_stride = bm_address_stride(GLOBAL_STATE->DEVICE_CONFIG.family.asic.addr_space,
+                                       GLOBAL_STATE->DEVICE_CONFIG.family.asic.max_addr_stride,
+                                       chip_counter);
+    for (int i = 0; i < chip_counter; i++) {
+        _set_chip_address(i * address_stride);
+    }
+
+    for (int i = 0; i < chip_counter; i++) {
+        uint8_t chip_init_cmds[][6] = {
+            {i * address_stride, 0xA8, 0x00, 0x07, 0x01, 0xF0},
+            {i * address_stride, 0x18, 0xF0, 0x00, 0xC1, 0x00},
+            {i * address_stride, 0x3C, 0x80, 0x00, 0x8b, 0x00},
+            {i * address_stride, 0x3C, 0x80, 0x00, 0x80, 0x18},
+            {i * address_stride, 0x3C, 0x80, 0x00, 0x82, 0xAA}
+        };
+
+        for (int j = 0; j < sizeof(chip_init_cmds) / sizeof(chip_init_cmds[0]); j++) {
+            _send_BM1368(TYPE_CMD | GROUP_SINGLE | CMD_WRITE, chip_init_cmds[j], 6, false);
+        }
+        vTaskDelay(pdMS_TO_TICKS(500));
+    }
+
+    do_frequency_transition(GLOBAL_STATE, BM1368_send_hash_frequency);
+
+    BM1368_set_version_mask(BIP320_VERSION_ROLLING_MASK);
+
+    return chip_counter;
+}
+
+int BM1368_set_max_baud(void)
+{
+    ESP_LOGI(TAG, "Setting max baud of 1000000");
+
+    unsigned char fast_uart[] = {0x00, FAST_UART_CONFIGURATION, 0x11, 0x30, 0x02, 0x00};
+    _send_BM1368((TYPE_CMD | GROUP_ALL | CMD_WRITE), fast_uart, 6, BM1368_SERIALTX_DEBUG);
+
+    return 1000000;
+}
+
+void BM1368_send_work(GlobalState * GLOBAL_STATE, const asic_job_t * next_job)
+{
+    bm13xx_job_packet_t job;
+    bm13xx_build_job_packet(&GLOBAL_STATE->job_store, next_job, &job);
+    _send_BM1368((TYPE_JOB | GROUP_SINGLE | CMD_WRITE), (uint8_t *)&job, sizeof(job), BM1368_DEBUG_WORK);
+}
+
+task_result * BM1368_process_work(GlobalState * GLOBAL_STATE)
+{
+    bm1368_asic_result_t asic_result = {0};
+
+    memset(&result, 0, sizeof(task_result));
+
+    if (receive_work((uint8_t *)&asic_result, sizeof(asic_result), &result.timestamp_us) == ESP_FAIL) {
+        return NULL;
+    }
+
+    if (!asic_result.is_job_response) {
+        result.register_type = REGISTER_MAP[asic_result.cmd.register_address];
+        if (result.register_type == REGISTER_INVALID) {
+            ESP_LOGW(TAG, "Unknown register read: %02x", asic_result.cmd.register_address);
+            return NULL;
+        }
+        result.asic_nr = asic_result.cmd.asic_address / address_stride;
+        result.value = ntohl(asic_result.cmd.value);
+        
+        return &result;
+    }
+
+    if (!bm13xx_decode_job_result(&GLOBAL_STATE->job_store,
+                                  BM1368_SMALL_CORE_BITS,
+                                  address_stride,
+                                  asic_result.job.nonce,
+                                  asic_result.job.chip_slot,
+                                  asic_result.job.version,
+                                  &result)) {
+        return NULL;
+    }
+
+    return &result;
+}
+
+void BM1368_read_registers(GlobalState * GLOBAL_STATE)
+{
+    uint16_t asic_count = GLOBAL_STATE->DEVICE_CONFIG.family.asic_count;
+    if (asic_count == 0 || address_stride == 0) {
+        return;
+    }
+
+    int size = sizeof(REGISTER_MAP) / sizeof(REGISTER_MAP[0]);
+    for (uint8_t chip = 0; chip < asic_count; chip++) {
+        uint8_t chip_addr = chip * address_stride;
+        for (int reg = 0; reg < size; reg++) {
+            if (REGISTER_MAP[reg] != REGISTER_INVALID) {
+                _send_BM1368((TYPE_CMD | GROUP_SINGLE | CMD_READ), (uint8_t[]){chip_addr, reg}, 2, BM1368_SERIALTX_DEBUG);
+                vTaskDelay(pdMS_TO_TICKS(1));
+            }
+        }
+    }
+}
+
+void BM1368_set_difficulty(uint8_t difficulty_power)
+{
+    uint8_t difficulty_mask[6];
+    get_difficulty_mask(difficulty_power, difficulty_mask);
+    _send_BM1368((TYPE_CMD | GROUP_ALL | CMD_WRITE), difficulty_mask, 6, BM1368_SERIALTX_DEBUG);
+}
