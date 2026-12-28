@@ -29,11 +29,19 @@ uint8_t asic_initialize(GlobalState *GLOBAL_STATE, asic_init_mode_t mode, uint32
     ESP_LOGI(TAG, "Starting ASIC initialization (%s mode)", mode_str);
 
     if (GLOBAL_STATE->DEVICE_CONFIG.family.asic.id == BM1746) {
+#ifdef CONFIG_HONEY_BADGER_Z1_ENABLE_MINING
+        ESP_LOGI(TAG, "Initializing BM1746 Equihash ASIC");
+        uint8_t chips = BM1746_init(GLOBAL_STATE);
+        GLOBAL_STATE->ASIC_initalized = (chips > 0);
+        GLOBAL_STATE->SYSTEM_MODULE.asic_status = (chips > 0) ? "BM1746 ready" : "BM1746 not detected";
+        return chips;
+#else
         ESP_LOGW(TAG, "BM1746 mining stays off: probing chip ID only, ASIC reset remains asserted");
         (void)asic_hold_reset_low();
         uint8_t chips = BM1746_init(GLOBAL_STATE);
         GLOBAL_STATE->SYSTEM_MODULE.asic_status = "BM1746 mining disabled";
         return chips;
+#endif
     }
 
     if (asic_reset(INIT_RESET_LOW_MS, INIT_RESET_RELEASE_MS) != ESP_OK) {

@@ -72,6 +72,8 @@
 
 /* Observed TMP451 sensor I2C address behind BM1746 reg 0x20 */
 #define BM1746_TMP451_I2C_ADDR          76u
+#define BM1746_TMP451_REG_LOCAL_TEMP    0x00u
+#define BM1746_TMP451_REG_REMOTE_TEMP   0x01u
 #define BM1746_TMP451_REG_MFG_ID        0xFEu
 #define BM1746_TMP451_MFG_ID_EXPECTED   0x55u
 

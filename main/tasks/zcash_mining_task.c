@@ -1,0 +1,588 @@
+#include "zcash_mining_task.h"
+
+#include <math.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "cJSON.h"
+#include "esp_heap_caps.h"
+#include "esp_log.h"
+#include "esp_timer.h"
+#include "esp_transport.h"
+#include "esp_transport_ssl.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+
+#include "bm1746.h"
+#include "bm1746_protocol.h"
+#include "equihash_verify.h"
+#include "equihash_zcash.h"
+#include "global_state.h"
+#include "pool.h"
+#include "stratum_api.h"
+#include "stratum_socket.h"
+#include "stratum_task.h"
+#include "zcash_stratum.h"
+
+static const char * TAG = "zcash_miner";
+
+#define ZCASH_JOB_RING_SIZE          16u
+#define ZCASH_RX_LINE_BUF_SIZE       4096u
+#define ZCASH_SUBMIT_BUF_SIZE        3584u
+#define ZCASH_WORK_ROLL_INTERVAL_US  4000000LL
+#define ZCASH_TMP451_POLL_US         2000000LL
+#define ZCASH_HASHRATE_WINDOW_US     5000000LL
+#define ZCASH_RECONNECT_DELAY_MS     3000u
+
+typedef struct {
+    bool valid;
+    uint8_t asic_job_id;
+    zcash_stratum_job_t job;
+    uint8_t header140[ZCASH_POW_HEADER_LEN];
+    uint8_t target_be[ZCASH_STRATUM_TARGET_LEN];
+    uint8_t nonce1_len;
+    uint8_t nonce2_len;
+} zcash_dispatched_job_t;
+
+typedef struct {
+    GlobalState * gs;
+    uint16_t pool_idx;
+    esp_transport_handle_t transport;
+    bool subscribed;
+    bool authorized;
+    bool has_target;
+    bool has_job;
+
+    uint32_t next_msg_id;
+    uint32_t subscribe_id;
+    uint32_t authorize_id;
+    uint32_t last_submit_id;
+
+    uint8_t nonce1[ZCASH_STRATUM_BM1746_MAX_NONCE1];
+    size_t nonce1_len;
+    size_t nonce2_len;
+    uint64_t nonce2_counter;
+    uint8_t next_asic_job_id;
+
+    uint8_t target_be[ZCASH_STRATUM_TARGET_LEN];
+    zcash_stratum_job_t current_job;
+    zcash_dispatched_job_t job_ring[ZCASH_JOB_RING_SIZE];
+
+    int64_t last_dispatch_us;
+    int64_t last_tmp451_us;
+    bool tmp451_poll_local;
+
+    int64_t hr_window_start_us;
+    uint32_t hr_window_solutions;
+    uint32_t invalid_solutions;
+
+    char * submit_buf;
+    char * rx_buf;
+    size_t rx_len;
+} zcash_session_t;
+
+static bool zcash_should_shutdown(void)
+{
+    return stratum_reconnect_requested();
+}
+
+static void zcash_clear_job_ring(zcash_session_t * s)
+{
+    for (size_t i = 0; i < ZCASH_JOB_RING_SIZE; i++) {
+        s->job_ring[i].valid = false;
+    }
+}
+
+static bool zcash_send_line(zcash_session_t * s, const char * line, size_t len)
+{
+    if (s->transport == NULL || line == NULL || len == 0u) {
+        return false;
+    }
+    return stratum_socket_send_all(s->transport, line, (int)len) == (int)len;
+}
+
+static bool zcash_dispatch_current_job(zcash_session_t * s)
+{
+    if (!s->subscribed || !s->authorized || !s->has_target || !s->has_job) {
+        return false;
+    }
+    if (!zcash_stratum_validate_extranonce(s->nonce1_len, s->nonce2_len)) {
+        return false;
+    }
+
+    uint8_t nonce2[ZCASH_HEADER_NONCE_LEN];
+    memset(nonce2, 0, sizeof(nonce2));
+
+    /*
+     * Write our rolling 64-bit counter into the leading bytes of nonce2,
+     * leaving the final 4 bytes (header[136..139]) zero for the BM1746 to patch.
+     */
+    uint64_t c = s->nonce2_counter++;
+    size_t writable = (s->nonce2_len > BM1746_HEADER_NONCE_PATCH_LEN)
+        ? (s->nonce2_len - BM1746_HEADER_NONCE_PATCH_LEN)
+        : 0u;
+    if (writable > sizeof(c)) {
+        writable = sizeof(c);
+    }
+    for (size_t i = 0; i < writable; i++) {
+        nonce2[i] = (uint8_t)((c >> (i * 8u)) & 0xFFu);
+    }
+
+    uint8_t asic_job_id = s->next_asic_job_id & 0x7Fu;
+    s->next_asic_job_id = (uint8_t)((s->next_asic_job_id + 1u) & 0x7Fu);
+
+    zcash_dispatched_job_t * slot = &s->job_ring[asic_job_id % ZCASH_JOB_RING_SIZE];
+    if (!zcash_stratum_build_header(&s->current_job,
+                                    s->nonce1, s->nonce1_len,
+                                    nonce2, s->nonce2_len,
+                                    slot->header140)) {
+        ESP_LOGW(TAG, "Failed to build 140-byte Zcash PoW header");
+        return false;
+    }
+
+    slot->valid = true;
+    slot->asic_job_id = asic_job_id;
+    slot->job = s->current_job;
+    memcpy(slot->target_be, s->target_be, ZCASH_STRATUM_TARGET_LEN);
+    slot->nonce1_len = (uint8_t)s->nonce1_len;
+    slot->nonce2_len = (uint8_t)s->nonce2_len;
+
+    if (!BM1746_send_zcash_header(asic_job_id, slot->header140)) {
+        return false;
+    }
+
+    s->last_dispatch_us = esp_timer_get_time();
+    return true;
+}
+
+static void on_bm1746_solution(const bm1746_solution_t * sol, void * ctx)
+{
+    zcash_session_t * s = (zcash_session_t *)ctx;
+    if (s == NULL || sol == NULL) {
+        return;
+    }
+
+    zcash_dispatched_job_t * slot = &s->job_ring[sol->job_id % ZCASH_JOB_RING_SIZE];
+    if (!slot->valid || slot->asic_job_id != sol->job_id) {
+        ESP_LOGD(TAG, "Dropping solution for stale/unknown job_id=%u", (unsigned)sol->job_id);
+        return;
+    }
+
+    uint8_t header140[ZCASH_POW_HEADER_LEN];
+    memcpy(header140, slot->header140, sizeof(header140));
+    bm1746_apply_solution_nonce(header140, sol);
+
+    if (!equihash_zcash_verify_solution(header140, sol->solution)) {
+        s->invalid_solutions++;
+        ESP_LOGW(TAG, "Rejected invalid Equihash (200,9) solution from BM1746 (total=%lu)",
+                 (unsigned long)s->invalid_solutions);
+        return;
+    }
+
+    s->hr_window_solutions++;
+
+    uint8_t hash_be[ZCASH_STRATUM_TARGET_LEN];
+    equihash_zcash_block_hash_be(header140, sol->solution, hash_be);
+    if (!zcash_stratum_hash_meets_target(hash_be, slot->target_be)) {
+        return;
+    }
+
+    uint8_t nonce2[ZCASH_HEADER_NONCE_LEN];
+    if (!zcash_stratum_extract_nonce2(header140, slot->nonce1_len, nonce2, slot->nonce2_len)) {
+        ESP_LOGW(TAG, "Failed to extract nonce2 for verified share");
+        return;
+    }
+
+    const PoolConfig * pool = &s->gs->SYSTEM_MODULE.pools[s->pool_idx];
+    uint32_t msg_id = s->next_msg_id++;
+    size_t len = zcash_stratum_format_submit(s->submit_buf, ZCASH_SUBMIT_BUF_SIZE,
+                                             msg_id,
+                                             pool->user ? pool->user : "",
+                                             slot->job.job_id,
+                                             slot->job.ntime_hex,
+                                             nonce2, slot->nonce2_len,
+                                             sol->solution);
+    if (len == 0u) {
+        ESP_LOGW(TAG, "Failed to format mining.submit JSON");
+        return;
+    }
+
+    if (zcash_send_line(s, s->submit_buf, len)) {
+        s->last_submit_id = msg_id;
+        POOL_timing_record(s->gs, s->pool_idx, msg_id, (uint64_t)esp_timer_get_time());
+        POOL_notify_submitted_share(s->gs, s->pool_idx);
+        ESP_LOGI(TAG, "Submitted verified Zcash Equihash share (id=%lu, job=%s)",
+                 (unsigned long)msg_id, slot->job.job_id);
+    } else {
+        ESP_LOGW(TAG, "Failed to send mining.submit over pool socket");
+    }
+}
+
+static void handle_stratum_json_line(zcash_session_t * s, const char * line)
+{
+    cJSON * root = cJSON_Parse(line);
+    if (root == NULL) {
+        return;
+    }
+
+    const cJSON * method_item = cJSON_GetObjectItemCaseSensitive(root, "method");
+    if (cJSON_IsString(method_item) && method_item->valuestring != NULL) {
+        const char * method = method_item->valuestring;
+        const cJSON * params = cJSON_GetObjectItemCaseSensitive(root, "params");
+
+        if (strcmp(method, "mining.set_target") == 0 && cJSON_IsArray(params)) {
+            const cJSON * t0 = cJSON_GetArrayItem(params, 0);
+            if (cJSON_IsString(t0) && t0->valuestring != NULL) {
+                if (zcash_stratum_parse_target_hex(t0->valuestring, s->target_be)) {
+                    s->has_target = true;
+                    ESP_LOGI(TAG, "Updated Zcash pool target");
+                } else {
+                    ESP_LOGW(TAG, "Malformed mining.set_target parameter");
+                }
+            }
+        } else if (strcmp(method, "mining.notify") == 0 && cJSON_IsArray(params) &&
+                   cJSON_GetArraySize(params) >= 8) {
+            const cJSON * p0 = cJSON_GetArrayItem(params, 0);
+            const cJSON * p1 = cJSON_GetArrayItem(params, 1);
+            const cJSON * p2 = cJSON_GetArrayItem(params, 2);
+            const cJSON * p3 = cJSON_GetArrayItem(params, 3);
+            const cJSON * p4 = cJSON_GetArrayItem(params, 4);
+            const cJSON * p5 = cJSON_GetArrayItem(params, 5);
+            const cJSON * p6 = cJSON_GetArrayItem(params, 6);
+            const cJSON * p7 = cJSON_GetArrayItem(params, 7);
+
+            if (cJSON_IsString(p0) && cJSON_IsString(p1) && cJSON_IsString(p2) &&
+                cJSON_IsString(p3) && cJSON_IsString(p4) && cJSON_IsString(p5) &&
+                cJSON_IsString(p6) && cJSON_IsBool(p7)) {
+                zcash_stratum_job_t parsed;
+                if (zcash_stratum_parse_notify_fields(p0->valuestring,
+                                                      p1->valuestring,
+                                                      p2->valuestring,
+                                                      p3->valuestring,
+                                                      p4->valuestring,
+                                                      p5->valuestring,
+                                                      p6->valuestring,
+                                                      cJSON_IsTrue(p7),
+                                                      &parsed)) {
+                    if (parsed.clean_jobs) {
+                        zcash_clear_job_ring(s);
+                    }
+                    s->current_job = parsed;
+                    s->has_job = true;
+                    POOL_notify_work_received(s->gs, s->pool_idx);
+                    (void)zcash_dispatch_current_job(s);
+                } else {
+                    ESP_LOGW(TAG, "Failed to parse Zcash mining.notify fields");
+                }
+            }
+        }
+
+        cJSON_Delete(root);
+        return;
+    }
+
+    const cJSON * id_item = cJSON_GetObjectItemCaseSensitive(root, "id");
+    const cJSON * result_item = cJSON_GetObjectItemCaseSensitive(root, "result");
+    const cJSON * error_item = cJSON_GetObjectItemCaseSensitive(root, "error");
+
+    if (!cJSON_IsNumber(id_item)) {
+        cJSON_Delete(root);
+        return;
+    }
+    uint32_t msg_id = (uint32_t)id_item->valuedouble;
+
+    if (msg_id == s->subscribe_id) {
+        if (cJSON_IsArray(result_item) && cJSON_GetArraySize(result_item) >= 2) {
+            const cJSON * n1 = cJSON_GetArrayItem(result_item, 1);
+            if (cJSON_IsString(n1) && n1->valuestring != NULL) {
+                size_t hex_len = strlen(n1->valuestring);
+                size_t byte_len = hex_len / 2u;
+                size_t n2_len = (byte_len <= ZCASH_HEADER_NONCE_LEN)
+                    ? (ZCASH_HEADER_NONCE_LEN - byte_len)
+                    : 0u;
+                if ((hex_len % 2u) == 0u &&
+                    zcash_stratum_validate_extranonce(byte_len, n2_len) &&
+                    zcash_hex_decode(n1->valuestring, s->nonce1, byte_len)) {
+                    s->nonce1_len = byte_len;
+                    s->nonce2_len = n2_len;
+                    s->subscribed = true;
+                    ESP_LOGI(TAG, "Zcash Stratum subscribed (nonce1=%u B, nonce2=%u B)",
+                             (unsigned)s->nonce1_len, (unsigned)s->nonce2_len);
+                } else {
+                    ESP_LOGE(TAG, "Unsupported Zcash Stratum extranonce1 length (%u hex chars)",
+                             (unsigned)hex_len);
+                }
+            }
+        }
+    } else if (msg_id == s->authorize_id) {
+        if (cJSON_IsBool(result_item) && cJSON_IsTrue(result_item)) {
+            s->authorized = true;
+            ESP_LOGI(TAG, "Zcash Stratum worker authorized");
+        } else {
+            ESP_LOGE(TAG, "Zcash Stratum authorization rejected");
+            POOL_set_error(s->gs, s->pool_idx, "Authorization rejected");
+        }
+    } else if (msg_id >= 3u) {
+        float rt_ms = POOL_timing_calculate_ms(s->gs, s->pool_idx, msg_id, (uint64_t)esp_timer_get_time());
+        if (rt_ms >= 0.0f) {
+            POOL_record_response_time(s->gs, s->pool_idx, rt_ms, 1u);
+        }
+        if (cJSON_IsBool(result_item) && cJSON_IsTrue(result_item)) {
+            POOL_notify_accepted_share(s->gs, s->pool_idx);
+            ESP_LOGI(TAG, "Zcash share accepted (id=%lu)", (unsigned long)msg_id);
+        } else {
+            const char * reason = "Rejected";
+            if (cJSON_IsArray(error_item) && cJSON_GetArraySize(error_item) >= 2) {
+                const cJSON * msg = cJSON_GetArrayItem(error_item, 1);
+                if (cJSON_IsString(msg) && msg->valuestring != NULL) {
+                    reason = msg->valuestring;
+                }
+            }
+            POOL_notify_rejected_share(s->gs, s->pool_idx, reason);
+            ESP_LOGW(TAG, "Zcash share rejected (id=%lu): %s", (unsigned long)msg_id, reason);
+        }
+    }
+
+    cJSON_Delete(root);
+}
+
+static bool poll_stratum_rx(zcash_session_t * s)
+{
+    int ready = esp_transport_poll_read(s->transport, 10);
+    if (ready < 0) {
+        return false;
+    }
+    if (ready == 0) {
+        return true;
+    }
+
+    if (s->rx_len >= ZCASH_RX_LINE_BUF_SIZE - 1u) {
+        s->rx_len = 0u;
+    }
+
+    int n = esp_transport_read(s->transport,
+                               s->rx_buf + s->rx_len,
+                               (int)(ZCASH_RX_LINE_BUF_SIZE - 1u - s->rx_len),
+                               50);
+    if (n <= 0) {
+        return false;
+    }
+    s->rx_len += (size_t)n;
+    s->rx_buf[s->rx_len] = '\0';
+
+    char * start = s->rx_buf;
+    char * nl = NULL;
+    while ((nl = strchr(start, '\n')) != NULL) {
+        *nl = '\0';
+        if (nl > start && *(nl - 1) == '\r') {
+            *(nl - 1) = '\0';
+        }
+        if (*start != '\0') {
+            handle_stratum_json_line(s, start);
+        }
+        start = nl + 1;
+    }
+
+    size_t rem = strlen(start);
+    if (rem > 0u && start != s->rx_buf) {
+        memmove(s->rx_buf, start, rem + 1u);
+    }
+    s->rx_len = rem;
+    return true;
+}
+
+static void run_zcash_pool_session(zcash_session_t * s, uint16_t pool_idx)
+{
+    GlobalState * gs = s->gs;
+    const PoolConfig * pool = &gs->SYSTEM_MODULE.pools[pool_idx];
+
+    s->pool_idx = pool_idx;
+    s->transport = NULL;
+    s->subscribed = false;
+    s->authorized = false;
+    s->has_target = false;
+    s->has_job = false;
+    s->next_msg_id = 1u;
+    s->subscribe_id = 0u;
+    s->authorize_id = 0u;
+    s->last_submit_id = 0u;
+    s->nonce1_len = 0u;
+    s->nonce2_len = 0u;
+    s->rx_len = 0u;
+    zcash_clear_job_ring(s);
+
+    stratum_connection_info_t addr;
+    bool ipv6_preferred = false;
+    if (stratum_socket_resolve_preferred(pool->url, pool->port, true, &addr, &ipv6_preferred) != ESP_OK) {
+        POOL_set_error(gs, pool_idx, "DNS resolution failed");
+        return;
+    }
+
+    char * cert_copy = (pool->cert != NULL) ? strdup(pool->cert) : NULL;
+    s->transport = STRATUM_V1_transport_init((tls_mode)pool->tls, cert_copy);
+    if (s->transport == NULL) {
+        free(cert_copy);
+        POOL_set_error(gs, pool_idx, "Transport init failed");
+        return;
+    }
+
+    if (pool->tls != 0) {
+        char tls_host[128];
+        esp_transport_ssl_set_common_name(
+            s->transport,
+            stratum_socket_strip_brackets(pool->url, tls_host, sizeof(tls_host)));
+    }
+
+    ESP_LOGI(TAG, "Connecting to Zcash Stratum pool %s:%u (%s)",
+             pool->url, (unsigned)pool->port, addr.host_ip);
+    esp_err_t conn_err = stratum_socket_connect_async(
+        s->transport, addr.host_ip, pool->port, TRANSPORT_TIMEOUT_MS, zcash_should_shutdown);
+    if (conn_err != ESP_OK) {
+        POOL_set_error(gs, pool_idx, "Pool connect failed");
+        esp_transport_close(s->transport);
+        esp_transport_destroy(s->transport);
+        s->transport = NULL;
+        free(cert_copy);
+        return;
+    }
+
+    stratum_socket_set_options(s->transport);
+    POOL_clear_status(gs, pool_idx);
+    POOL_set_connection_info(gs, pool_idx, addr.host_ip);
+
+    char tx_buf[512];
+    s->subscribe_id = s->next_msg_id++;
+    size_t sub_len = zcash_stratum_format_subscribe(
+        tx_buf, sizeof(tx_buf), s->subscribe_id, "HoneyBadger-Z1/0.1", pool->url, pool->port);
+    if (sub_len == 0u || !zcash_send_line(s, tx_buf, sub_len)) {
+        POOL_set_error(gs, pool_idx, "Subscribe send failed");
+        goto cleanup;
+    }
+
+    s->authorize_id = s->next_msg_id++;
+    size_t auth_len = zcash_stratum_format_authorize(
+        tx_buf, sizeof(tx_buf), s->authorize_id,
+        pool->user ? pool->user : "",
+        pool->pass ? pool->pass : "x");
+    if (auth_len == 0u || !zcash_send_line(s, tx_buf, auth_len)) {
+        POOL_set_error(gs, pool_idx, "Authorize send failed");
+        goto cleanup;
+    }
+
+    s->last_dispatch_us = esp_timer_get_time();
+    s->last_tmp451_us = s->last_dispatch_us;
+    s->hr_window_start_us = s->last_dispatch_us;
+    s->hr_window_solutions = 0u;
+
+    while (gs->SYSTEM_MODULE.is_connected && !stratum_reconnect_requested()) {
+        if (!poll_stratum_rx(s)) {
+            ESP_LOGW(TAG, "Zcash Stratum connection closed");
+            break;
+        }
+
+        (void)BM1746_poll_rx(on_bm1746_solution, s, 20u);
+
+        int64_t now_us = esp_timer_get_time();
+
+        if (s->has_job && s->has_target && s->subscribed && s->authorized &&
+            (now_us - s->last_dispatch_us) >= ZCASH_WORK_ROLL_INTERVAL_US) {
+            (void)zcash_dispatch_current_job(s);
+        }
+
+        if ((now_us - s->last_tmp451_us) >= ZCASH_TMP451_POLL_US) {
+            uint8_t reg = s->tmp451_poll_local
+                ? BM1746_TMP451_REG_LOCAL_TEMP
+                : BM1746_TMP451_REG_REMOTE_TEMP;
+            (void)BM1746_request_tmp451_read(reg);
+            s->tmp451_poll_local = !s->tmp451_poll_local;
+            s->last_tmp451_us = now_us;
+        }
+
+        if ((now_us - s->hr_window_start_us) >= ZCASH_HASHRATE_WINDOW_US) {
+            float dt_s = (float)(now_us - s->hr_window_start_us) / 1000000.0f;
+            float inst_sol_s = (dt_s > 0.0f) ? ((float)s->hr_window_solutions / dt_s) : 0.0f;
+            if (gs->SYSTEM_MODULE.current_hashrate <= 0.0f) {
+                gs->SYSTEM_MODULE.current_hashrate = inst_sol_s;
+            } else {
+                gs->SYSTEM_MODULE.current_hashrate =
+                    gs->SYSTEM_MODULE.current_hashrate * 0.7f + inst_sol_s * 0.3f;
+            }
+            s->hr_window_solutions = 0u;
+            s->hr_window_start_us = now_us;
+        }
+    }
+
+cleanup:
+    if (s->transport != NULL) {
+        esp_transport_close(s->transport);
+        esp_transport_destroy(s->transport);
+        s->transport = NULL;
+    }
+    free(cert_copy);
+}
+
+void zcash_mining_task(void * pvParameters)
+{
+    GlobalState * gs = (GlobalState *)pvParameters;
+    if (gs == NULL) {
+        vTaskDelete(NULL);
+        return;
+    }
+
+    zcash_session_t * s = (zcash_session_t *)heap_caps_calloc(1, sizeof(*s), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (s == NULL) {
+        s = (zcash_session_t *)calloc(1, sizeof(*s));
+    }
+    if (s == NULL) {
+        ESP_LOGE(TAG, "Out of memory allocating Zcash mining session");
+        vTaskDelete(NULL);
+        return;
+    }
+
+    s->gs = gs;
+    s->submit_buf = (char *)heap_caps_malloc(ZCASH_SUBMIT_BUF_SIZE, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    s->rx_buf = (char *)heap_caps_malloc(ZCASH_RX_LINE_BUF_SIZE, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (s->submit_buf == NULL) {
+        s->submit_buf = (char *)malloc(ZCASH_SUBMIT_BUF_SIZE);
+    }
+    if (s->rx_buf == NULL) {
+        s->rx_buf = (char *)malloc(ZCASH_RX_LINE_BUF_SIZE);
+    }
+    if (s->submit_buf == NULL || s->rx_buf == NULL) {
+        ESP_LOGE(TAG, "Out of memory allocating Zcash Stratum buffers");
+        free(s->submit_buf);
+        free(s->rx_buf);
+        free(s);
+        vTaskDelete(NULL);
+        return;
+    }
+
+    ESP_LOGI(TAG, "Zcash Equihash (200,9) mining task started");
+
+    for (;;) {
+        if (!gs->SYSTEM_MODULE.is_connected || gs->SYSTEM_MODULE.mining_paused) {
+            vTaskDelay(pdMS_TO_TICKS(500));
+            continue;
+        }
+
+        uint16_t pool_idx = gs->SYSTEM_MODULE.use_fallback_stratum
+            ? gs->SYSTEM_MODULE.secondary_pool_index
+            : gs->SYSTEM_MODULE.primary_pool_index;
+
+        if (!stratum_is_pool_configured(gs, pool_idx)) {
+            uint16_t alt = gs->SYSTEM_MODULE.secondary_pool_index;
+            if (alt != pool_idx && stratum_is_pool_configured(gs, alt)) {
+                pool_idx = alt;
+            } else {
+                vTaskDelay(pdMS_TO_TICKS(1000));
+                continue;
+            }
+        }
+
+        run_zcash_pool_session(s, pool_idx);
+        vTaskDelay(pdMS_TO_TICKS(ZCASH_RECONNECT_DELAY_MS));
+    }
+}

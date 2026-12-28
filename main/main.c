@@ -15,6 +15,7 @@
 #include "system.h"
 #include "http_server.h"
 #include "stratum_task.h"
+#include "zcash_mining_task.h"
 #include "i2c_bitaxe.h"
 #include "adc.h"
 #include "nvs_config.h"
@@ -300,6 +301,13 @@ void app_main(void)
 
             self_test_show_message(&GLOBAL_STATE, GLOBAL_STATE.SYSTEM_MODULE.asic_status);
             system_init_ret = ESP_FAIL;
+        } else if (GLOBAL_STATE.DEVICE_CONFIG.family.id == Z1MINI) {
+            if (xTaskCreateWithCaps(zcash_mining_task, "zcash_miner", 16384, (void *) &GLOBAL_STATE, 16, NULL, MALLOC_CAP_SPIRAM) != pdPASS) {
+                ESP_LOGE(TAG, "Error creating zcash miner task");
+            }
+            if (xTaskCreateWithCaps(statistics_task, "statistics", 8192, (void *) &GLOBAL_STATE, 3, NULL, MALLOC_CAP_SPIRAM) != pdPASS) {
+                ESP_LOGE(TAG, "Error creating statistics task");
+            }
         } else {
             if (xTaskCreate(create_jobs_task, "stratum miner", 8192, (void *) &GLOBAL_STATE, 20, &GLOBAL_STATE.create_jobs_task_handle) != pdPASS) {
                 ESP_LOGE(TAG, "Error creating stratum miner task");
@@ -324,8 +332,10 @@ void app_main(void)
                 log_sntp_status();
             }
         }
-        if (xTaskCreateWithCaps(stratum_task, "stratum", 16384, (void *) &GLOBAL_STATE, 16, NULL, MALLOC_CAP_SPIRAM) != pdPASS) {
-            ESP_LOGE(TAG, "Error creating stratum task");
+        if (GLOBAL_STATE.DEVICE_CONFIG.family.id != Z1MINI) {
+            if (xTaskCreateWithCaps(stratum_task, "stratum", 16384, (void *) &GLOBAL_STATE, 16, NULL, MALLOC_CAP_SPIRAM) != pdPASS) {
+                ESP_LOGE(TAG, "Error creating stratum task");
+            }
         }
     }
 

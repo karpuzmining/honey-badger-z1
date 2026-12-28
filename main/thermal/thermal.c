@@ -9,6 +9,7 @@
 #include "EMC2103.h"
 #include "EMC2302.h"
 #include "TMP1075.h"
+#include "bm1746.h"
 
 static const char * TAG = "thermal";
 
@@ -129,6 +130,9 @@ float Thermal_get_chip_temp(GlobalState * GLOBAL_STATE)
     if (GLOBAL_STATE->DEVICE_CONFIG.TMP1075) {
         return TMP1075_read_temperature(0);
     }
+    if (GLOBAL_STATE->DEVICE_CONFIG.family.asic.id == BM1746) {
+        return BM1746_get_cached_chip_temp();
+    }
     return -1;
 }
 
@@ -142,6 +146,9 @@ float Thermal_get_chip_temp2(GlobalState * GLOBAL_STATE)
     }
     if (GLOBAL_STATE->DEVICE_CONFIG.TMP1075) {
         return TMP1075_read_temperature(1);
+    }
+    if (GLOBAL_STATE->DEVICE_CONFIG.family.asic.id == BM1746) {
+        return BM1746_get_cached_board_temp();
     }
     return -1;
 }

@@ -45,6 +45,14 @@ jobs:
             components/asic/bm1746_protocol.c components/asic/crc.c -lm
           /tmp/test_bm1746_protocol
 
+      - name: Test Equihash (200,9) verification and double-SHA256 target check
+        run: |
+          gcc -std=c11 -Wall -Wextra -Werror -O2 -I components/equihash/include \
+            -o /tmp/test_equihash_verify tools/test_equihash_verify.c \
+            components/equihash/equihash_verify.c components/equihash/equihash_zcash.c \
+            components/equihash/zcash_stratum.c
+          /tmp/test_equihash_verify
+
       - name: Test Zcash Equihash Stratum framing
         run: |
           gcc -std=c11 -Wall -Wextra -Werror -I components/equihash/include -I components/asic/include \

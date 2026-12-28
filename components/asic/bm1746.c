@@ -264,6 +264,24 @@ bool BM1746_send_zcash_header(uint8_t job_id, const uint8_t header140[BM1746_WOR
 #endif
 }
 
+static volatile float s_tmp451_remote_c = -1.0f;
+static volatile float s_tmp451_local_c = -1.0f;
+
+static void on_runtime_short_resp(const bm1746_short_resp_t * resp, void * ctx)
+{
+    (void)ctx;
+    if (resp == NULL || resp->reg != BM1746_REG_I2C_CTRL) {
+        return;
+    }
+    uint8_t echoed_reg = (uint8_t)((resp->value >> 8) & 0xFFu);
+    int8_t temp_c = (int8_t)(resp->value & 0xFFu);
+    if (echoed_reg == BM1746_TMP451_REG_REMOTE_TEMP) {
+        s_tmp451_remote_c = (float)temp_c;
+    } else if (echoed_reg == BM1746_TMP451_REG_LOCAL_TEMP) {
+        s_tmp451_local_c = (float)temp_c;
+    }
+}
+
 size_t BM1746_poll_rx(bm1746_solution_cb_t on_solution, void * ctx, uint16_t timeout_ms)
 {
     ensure_parser_init();
@@ -272,8 +290,33 @@ size_t BM1746_poll_rx(bm1746_solution_cb_t on_solution, void * ctx, uint16_t tim
     if (received <= 0) {
         return 0;
     }
-    bm1746_stream_parser_feed(&s_parser, rx_buf, (size_t)received, NULL, on_solution, ctx);
+    bm1746_stream_parser_feed(&s_parser, rx_buf, (size_t)received, on_runtime_short_resp, on_solution, ctx);
     return (size_t)received;
+}
+
+bool BM1746_request_tmp451_read(uint8_t tmp_reg)
+{
+#ifndef CONFIG_HONEY_BADGER_Z1_ENABLE_MINING
+    (void)tmp_reg;
+    return false;
+#else
+    uint32_t req = bm1746_pack_i2c_misc_ctrl(BM1746_TMP451_I2C_ADDR, tmp_reg, false, 0u);
+    if (!bm1746_tx_write_reg(false, 0x00u, BM1746_REG_I2C_CTRL, req)) {
+        return false;
+    }
+    vTaskDelay(pdMS_TO_TICKS(20));
+    return bm1746_tx_read_reg(false, 0x00u, BM1746_REG_I2C_CTRL);
+#endif
+}
+
+float BM1746_get_cached_chip_temp(void)
+{
+    return s_tmp451_remote_c;
+}
+
+float BM1746_get_cached_board_temp(void)
+{
+    return s_tmp451_local_c;
 }
 
 void BM1746_send_work(GlobalState * GLOBAL_STATE, const asic_job_t * next_job)
