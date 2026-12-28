@@ -7,8 +7,6 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
-#define I2C_MASTER_FREQ_HZ 100000
-
 #define I2C_MASTER_NUM 0
 #define I2C_MASTER_TIMEOUT_MS 500
 #define I2C_RETRY_COUNT 3

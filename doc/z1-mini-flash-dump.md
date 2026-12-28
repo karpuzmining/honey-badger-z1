@@ -23,7 +23,7 @@ These assignments come from immediates and constructors in the stock image.
 
 GPIO 12 is W5500 MISO on this board. The inherited Bitaxe plug-sense default of GPIO 12 must stay unused on board 810.
 
-Stock I2C runs at 100 kHz. This tree still uses the inherited 400 kHz master clock.
+Stock I2C runs at 100 kHz. This tree also uses 100 kHz, set by `I2C_BUS_SPEED_HZ` in `main/i2c_bitaxe.h` for all I2C devices.
 
 ## Recovered device bring-up
 
