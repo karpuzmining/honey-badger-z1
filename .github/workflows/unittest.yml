@@ -38,6 +38,21 @@ jobs:
             -o /tmp/test_equihash_zcash tools/test_equihash_zcash.c components/equihash/equihash_zcash.c
           /tmp/test_equihash_zcash
 
+      - name: Test BM1746 wire protocol, PLL, and 1344-byte solution reassembly
+        run: |
+          gcc -std=c11 -Wall -Wextra -Werror -I components/asic/include \
+            -o /tmp/test_bm1746_protocol tools/test_bm1746_protocol.c \
+            components/asic/bm1746_protocol.c components/asic/crc.c -lm
+          /tmp/test_bm1746_protocol
+
+      - name: Test Zcash Equihash Stratum framing
+        run: |
+          gcc -std=c11 -Wall -Wextra -Werror -I components/equihash/include -I components/asic/include \
+            -o /tmp/test_zcash_stratum tools/test_zcash_stratum.c \
+            components/equihash/zcash_stratum.c components/equihash/equihash_zcash.c \
+            components/asic/bm1746_protocol.c
+          /tmp/test_zcash_stratum
+
       - name: esp-idf build
         uses: espressif/esp-idf-ci-action@v1
         with:

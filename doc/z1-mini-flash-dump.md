@@ -45,15 +45,17 @@ Stock fan init writes I2C address `0x2E`, not the ESP-Miner default `0x2F`. Boar
 
 ### BM1746
 
-- Starts at 115200 baud
-- Stock later switches baud, including a 1,000,000 baud path
-- Frames begin with `55 AA`
-- Chip-ID read command byte `0x52`, length byte `0x05`, CRC5 over the four bytes after the preamble
-- Register `0x0C` is the PLL readback
-- Register `0x1C` is the baud / `bt8d` write
-- TMP451 is read through the ASIC I2C path
+- Starts at 115200 baud (`0x1C = 0x07003A01`, `bt8d=26`), then switches to 3,125,000 baud (`0x1C = 0x07002001`, `bt8d=0`) once chip ID `0x1746` is seen; falls back to 115200 on probe failure
+- Host-to-chip frames begin with `55 AA`, chip-to-host frames begin with `AA 55`
+- Short host commands (7 bytes): `55 AA <cmd> 05 <addr> <reg> <crc5>` (`0x53` chain inactive, `0x40` set address, `0x52`/`0x42` read register)
+- Register writes (11 bytes): `55 AA <0x51|0x41> 09 <addr> <reg> <val_be32> <crc5>`
+- Work packets (146 bytes): `55 AA 20 <job_id & 0x7F> <140-byte Zcash header> <crc16_be>` (CRC-16/CCITT-FALSE, init `0xFFFF`, poly `0x1021`)
+- Short chip responses (9 bytes): `AA 55 <reg> <val_be32> <extra> <crc5_lo5>` (CRC5 over 51 bits from offset 2, byte 8 <= 31; chip ID has `reg == 0` and `val[31:16] == 0x1746`)
+- Long solution fragments (16 x 93 bytes): `AA 55 <0xE0|idx> <tag3> <data85> <crc16_be>`; fragments 0..14 carry 85 bytes and fragment 15 carries 69 bytes (1344-byte Equihash 200,9 solution) plus 16 bytes of metadata (`record15[85..88]` patches `header[136..139]`, the last 4 bytes of the 32-byte Zcash nonce)
+- Register `0x0C` is the PLL register (`MHz = 25 * fbdiv / (refdiv * postdiv1 * postdiv2)`), readback ignores bit 31; register `0x28` is core timeout (`mhz * 84000 / 500`, min 500 MHz, clamped to 180000)
+- Register `0x20` packs ASIC-bridged I2C access to TMP451 (address 76, init `0x01990904`, manufacturer ID reg `0xFE` expects `0x55`)
 
-Job frames, Equihash solution frames, and the exact fast-baud switch are still incomplete. Mining stays off.
+The protocol, PLL, solution reassembly, and Zcash Stratum framing layers are implemented and host-tested. Live ASIC power and mining remain disabled by default behind `CONFIG_HONEY_BADGER_Z1_ENABLE_MINING` (default `n`).
 
 ### Frequency and voltage tables
 
@@ -66,14 +68,12 @@ Stock board 810 object:
 
 ## Still unknown or unimplemented
 
-- BM1746 work packet and 1344-byte solution parsing
-- Fast baud switch sequence beyond the log strings
-- TMP451 / ASIC temperature path
+- Live FreeRTOS Zcash mining/stratum task loop wiring `zcash_stratum` to `BM1746_send_zcash_header` / `BM1746_poll_rx` and Equihash 200,9 share verification
+- TMP451 / ASIC temperature readback polling in thermal task
 - Full W5500 Ethernet netif, DHCP, and the stock boot-loop around SPI DMA allocation
 - Display rotation and any board-specific flip
 - Buttons
-- Whether GPIO 10 is active-high enable for the core rail under load
-- Zcash stratum
+- Confirming ISL68127 `READ_VOUT` PMBus command (`0x8B` vs `0x8D`) and GPIO 10 enable polarity under load before enabling core voltage
 
 ## What this tree does with the dump
 
