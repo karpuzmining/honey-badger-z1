@@ -60,14 +60,14 @@ menu "Bitaxe Configuration"
     
     config ASIC_VOLTAGE
         int "ASIC Core Voltage (mV)"
-        range 1000 1800
+        range 700 1800
         default 1400
         help
             The core voltage to set the ASIC to. 1200 for BM1366 or 1400 for BM1397 is typical.
 
     config ASIC_FREQUENCY
         int "ASIC Hash Frequency (MHz)"
-        range 50 800
+        range 50 1000
         default 250
         help
             The BM1397 hash frequency

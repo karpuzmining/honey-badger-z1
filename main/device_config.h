@@ -25,6 +25,7 @@ typedef enum
     BM1368,
     BM1370,
     BM1373,
+    BM1746,
 } Asic;
 
 typedef struct AsicConfig {
@@ -35,6 +36,9 @@ typedef struct AsicConfig {
     const uint16_t* frequency_options;
     uint16_t default_voltage_mv;
     const uint16_t* voltage_options;
+    uint16_t abs_max_frequency_mhz;
+    uint16_t abs_min_voltage_mv;
+    uint16_t abs_max_voltage_mv;
     uint16_t hashrate_target;
     uint16_t core_count;
     uint16_t small_core_count;
@@ -60,6 +64,7 @@ typedef enum
     GAMMA_HEX,
     GAMMA_TURBO,
     NAJA_DUO,
+    Z1MINI,
 } Family;
 
 typedef struct FamilyConfig {
@@ -97,6 +102,7 @@ typedef struct DeviceConfig {
     bool DS4432U : 1;
     bool INA260  : 1;
     bool TPS546  : 1;
+    bool ISL68127 : 1;
     // test values
     uint16_t power_consumption_target;
     uint16_t power_consumption_margin;
@@ -115,6 +121,8 @@ static const uint16_t BM1366_VOLTAGE_OPTIONS[] = {1100, 1150, 1200, 1250, 1300, 
 static const uint16_t BM1368_VOLTAGE_OPTIONS[] = {1100, 1150, 1166, 1200, 1250, 1300,                   0};
 static const uint16_t BM1370_VOLTAGE_OPTIONS[] = {1000, 1060, 1100, 1150, 1200, 1250,                   0};
 static const uint16_t BM1373_VOLTAGE_OPTIONS[] = {1000, 1060, 1100, 1150, 1200, 1250,                   0};
+static const uint16_t BM1746_FREQUENCY_OPTIONS[] = {700, 800, 815, 850, 900, 925, 0};
+static const uint16_t BM1746_VOLTAGE_OPTIONS[] = {780, 800, 810, 820, 830, 850, 870, 880, 900, 0};
 
 static const AsicConfig ASIC_BM1397 =     { .id = BM1397, .name = "BM1397",        .chip_id = 1397, .default_frequency_mhz = 425, .frequency_options = BM1397_FREQUENCY_OPTIONS,   .default_voltage_mv = 1400, .voltage_options = BM1397_VOLTAGE_OPTIONS, .core_count = 168, .small_core_count =  672, .addr_space = 256, .max_addr_stride = 256, .hash_domains = 1,                                                 .packet_midstates = 4,                           .hashrate_test_percentage_target = 0.85};
 static const AsicConfig ASIC_BM1366 =     { .id = BM1366, .name = "BM1366",        .chip_id = 1366, .default_frequency_mhz = 485, .frequency_options = BM1366_FREQUENCY_OPTIONS,   .default_voltage_mv = 1200, .voltage_options = BM1366_VOLTAGE_OPTIONS, .core_count = 112, .small_core_count =  894, .addr_space = 256, .max_addr_stride = 256, .hash_domains = 4, .hw_version_mask = BIP320_VERSION_ROLLING_MASK, .packet_midstates = 1,                           .hashrate_test_percentage_target = 0.85};
@@ -123,6 +131,8 @@ static const AsicConfig ASIC_BM1370 =     { .id = BM1370, .name = "BM1370",     
 static const AsicConfig ASIC_BM1370XP =   { .id = BM1370, .name = "BM1370",        .chip_id = 1370, .default_frequency_mhz = 400, .frequency_options = BM1370_FRQUENCY_XP_OPTIONS, .default_voltage_mv = 1150, .voltage_options = BM1370_VOLTAGE_OPTIONS, .core_count = 128, .small_core_count = 2040, .addr_space = 256, .max_addr_stride = 256, .hash_domains = 4, .hw_version_mask = BIP320_VERSION_ROLLING_MASK, .packet_midstates = 1,                           .hashrate_test_percentage_target = 0.85};
 static const AsicConfig ASIC_BM1370_HEX = { .id = BM1370, .name = "BM1370",        .chip_id = 1370, .default_frequency_mhz = 690, .frequency_options = BM1370_FREQUENCY_OPTIONS,   .default_voltage_mv = 1200, .voltage_options = BM1370_VOLTAGE_OPTIONS, .core_count = 128, .small_core_count = 2040, .addr_space = 256, .max_addr_stride = 256, .hash_domains = 4, .hw_version_mask = BIP320_VERSION_ROLLING_MASK, .packet_midstates = 1,                           .hashrate_test_percentage_target = 0.85};
 static const AsicConfig ASIC_BM1373 =     { .id = BM1373, .name = "BM1372/BM1373", .chip_id = 1372, .default_frequency_mhz = 327, .frequency_options = BM1373_FREQUENCY_OPTIONS,   .default_voltage_mv = 1000, .voltage_options = BM1373_VOLTAGE_OPTIONS, .core_count = 432, .small_core_count = 6904, .addr_space = 128, .max_addr_stride =  16, .hash_domains = 8, .hw_version_mask = BIP320_VERSION_ROLLING_MASK, .packet_midstates = 1, .init_retry_attempts = 3, .hashrate_test_percentage_target = 0.85};
+/* chip_id, core counts, and hash domains for BM1746 are unknown. Observed /api/system/asic limits are filled in. */
+static const AsicConfig ASIC_BM1746 =     { .id = BM1746, .name = "BM1746",        .chip_id = 0,    .default_frequency_mhz = 800, .frequency_options = BM1746_FREQUENCY_OPTIONS,   .default_voltage_mv = 780,  .voltage_options = BM1746_VOLTAGE_OPTIONS, .abs_max_frequency_mhz = 925, .abs_min_voltage_mv = 700, .abs_max_voltage_mv = 1200, .core_count = 0, .small_core_count = 0, .addr_space = 0, .max_addr_stride = 0, .hash_domains = 1, .packet_midstates = 1, .hashrate_test_percentage_target = 0.0};
 
 static const AsicConfig default_asic_configs[] = {
     ASIC_BM1397,
@@ -132,6 +142,7 @@ static const AsicConfig default_asic_configs[] = {
     ASIC_BM1370XP,
     ASIC_BM1370_HEX,
     ASIC_BM1373,
+    ASIC_BM1746,
 };
 
 static const FamilyConfig FAMILY_MAX         = { .id = MAX,         .name = "Max",        .asic = ASIC_BM1397,   .asic_count = 1, .max_power =  25, .power_offset = 5,  .nominal_voltage = 5,  .voltage_domains = 1, .swarm_color = "red",      .tps546_config = &TPS546_CONFIG_DEFAULT, };
@@ -144,6 +155,8 @@ static const FamilyConfig FAMILY_SUPRA_HEX   = { .id = SUPRA_HEX,   .name = "Sup
 static const FamilyConfig FAMILY_GAMMA_TURBO = { .id = GAMMA_TURBO, .name = "GammaTurbo", .asic = ASIC_BM1370,   .asic_count = 2, .max_power =  60, .power_offset = 10, .nominal_voltage = 12, .voltage_domains = 1, .swarm_color = "cyan",     .tps546_config = &TPS546_CONFIG_GAMMA_TURBO, };
 static const FamilyConfig FAMILY_NAJA_DUO    = { .id = NAJA_DUO,    .name = "NajaDuo",    .asic = ASIC_BM1373,   .asic_count = 2, .max_power =  60, .power_offset = 0,  .nominal_voltage = 12, .voltage_domains = 2, .swarm_color = "magenta",  .tps546_config = &TPS546_CONFIG_NAJA_DUO, };
 static const FamilyConfig FAMILY_GAMMA_HEX   = { .id = GAMMA_HEX,   .name = "GammaHex",   .asic = ASIC_BM1370_HEX, .asic_count = 6, .max_power = 180, .power_offset = 25, .nominal_voltage = 12, .voltage_domains = 2, .swarm_color = "cyan", .tps546_config = &TPS546_CONFIG_GAMMA_HEX, };
+/* max_power 260 W is the observed wall rating, not a measured ASIC rail limit. */
+static const FamilyConfig FAMILY_Z1MINI      = { .id = Z1MINI,      .name = "Z1MINI",     .asic = ASIC_BM1746,     .asic_count = 1, .max_power = 260, .power_offset = 0,  .nominal_voltage = 0,  .voltage_domains = 1, .swarm_color = "gold",     .tps546_config = NULL, };
 
 static const FamilyConfig default_families[] = {
     FAMILY_MAX,
@@ -156,6 +169,7 @@ static const FamilyConfig default_families[] = {
     FAMILY_GAMMA_HEX,
     FAMILY_GAMMA_TURBO,
     FAMILY_NAJA_DUO,
+    FAMILY_Z1MINI,
 };
 
 static const DeviceConfig default_configs[] = {
@@ -184,6 +198,7 @@ static const DeviceConfig default_configs[] = {
     { .board_model = "801",  .family = FAMILY_GAMMA_TURBO, .pins = BITAXE_ORIGINAL_PINS, .EMC2103 = true,                                          .temp_flip = true, .temp_offset = 0,   .TPS546 = true, .power_consumption_target = 36, .power_consumption_margin = 10, .self_test_fan_target_rpm = 500, },
     { .board_model = "1201", .family = FAMILY_NAJA_DUO,    .pins = BITAXE_COLOR_PINS,    .asic_enable = true, .asic_enable_active_high = true, .EMC2103 = true, .emc_ideality_factor = 0x17, .emc_beta_compensation = 0x10, .temp_offset = 0, .TPS546 = true, .power_consumption_target = 50, .power_consumption_margin = 10, .self_test_fan_target_rpm = 500, },
     { .board_model = "1300", .family = FAMILY_GAMMA_HEX,   .pins = BITAXE_COLOR_PINS,    .asic_enable = true, .asic_enable_active_high = true, .EMC2103 = true, .emc_direct_pwm = true, .temp_flip = true, .display_flip = true, .temp_offset = 0, .TPS546 = true, .power_consumption_target = 140, .power_consumption_margin = 21, .self_test_fan_target_rpm = 500, },
+    { .board_model = "810",  .family = FAMILY_Z1MINI,      .pins = Z1_MINI_PINS,         .EMC2302 = true, .ISL68127 = true, },
 };
 
 esp_err_t device_config_init(GlobalState * GLOBAL_STATE);

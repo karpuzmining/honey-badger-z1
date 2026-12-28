@@ -7,6 +7,7 @@
 #include "DS4432U.h"
 #include "INA260.h"
 #include "TPS546.h"
+#include "ISL68127.h"
 #include "nvs_config.h"
 #include "adc.h"
 #include "driver/gpio.h"
@@ -105,6 +106,11 @@ static void configure_asic_power_enable(GlobalState * GLOBAL_STATE)
         return;
     }
 
+    if (GLOBAL_STATE->DEVICE_CONFIG.family.id == Z1MINI) {
+        ESP_LOGW(TAG, "Skipping Bitaxe ASIC enable GPIO on Z1 Mini: enable pin is unknown");
+        return;
+    }
+
     bool enable_power = GLOBAL_STATE->DEVICE_CONFIG.asic_enable;
 
     if (GLOBAL_STATE->DEVICE_CONFIG.plug_sense) {
@@ -147,6 +153,12 @@ esp_err_t VCORE_init(GlobalState * GLOBAL_STATE)
         TPS546_CONFIG tps_config = get_tps546_config(&GLOBAL_STATE->DEVICE_CONFIG.family);
         ESP_RETURN_ON_ERROR(TPS546_init(tps_config), TAG, "TPS546 init failed!");
     }
+    if (GLOBAL_STATE->DEVICE_CONFIG.ISL68127) {
+        ESP_LOGW(TAG, "Z1 Mini ISL68127 bring-up is blocked until I2C pins and address are known");
+        (void)ISL68127_init();
+        vcore_initialized = false;
+        return ESP_OK;
+    }
 
     vcore_initialized = true;
     return ESP_OK;
@@ -162,6 +174,10 @@ esp_err_t VCORE_set_voltage(GlobalState * GLOBAL_STATE, float core_voltage)
     ESP_LOGI(TAG, "Set ASIC voltage = %.3fV", core_voltage);
 
     // Enable/disable the ASIC power enable GPIO before touching the regulator
+    if (GLOBAL_STATE->DEVICE_CONFIG.ISL68127) {
+        return ISL68127_set_voltage(core_voltage);
+    }
+
     if (GLOBAL_STATE->DEVICE_CONFIG.asic_enable) {
         bool active_high = GLOBAL_STATE->DEVICE_CONFIG.asic_enable_active_high;
         bool enable_power = core_voltage != 0.0f;
@@ -189,6 +205,9 @@ int16_t VCORE_get_voltage_mv(GlobalState * GLOBAL_STATE)
 {
     if (GLOBAL_STATE->DEVICE_CONFIG.TPS546) {
         return TPS546_get_vout() / GLOBAL_STATE->DEVICE_CONFIG.family.voltage_domains * 1000;
+    }
+    if (GLOBAL_STATE->DEVICE_CONFIG.ISL68127) {
+        return ISL68127_get_voltage_mv();
     }
     return ADC_get_vcore();
 }

@@ -21,3 +21,12 @@ Third-party components retain their own licenses, including:
 
 The display font is Portfolio 6x8 by VileR:
 https://int10h.org/oldschool-pc-fonts/
+
+Zcash Equihash 200,9 constants are taken from the public Zcash Protocol
+Specification:
+https://zips.z.cash/protocol/protocol.pdf
+
+NerdQAxe / NerdOS firmware by shufps and contributors is related GPL-3.0
+ESP-Miner work. This tree has not imported NerdOS source. Any later port of
+W5500, TDisplayS3, or EMC2302 drivers from that lineage must keep those
+notices.

@@ -32,6 +32,12 @@ jobs:
       - name: Test Stratum coinbase pool simulator
         run: python3 -m unittest discover -s tools -p 'test_stratum_coinbase_test.py' -v
 
+      - name: Test public Zcash Equihash constants
+        run: |
+          gcc -std=c11 -Wall -Wextra -Werror -I components/equihash/include \
+            -o /tmp/test_equihash_zcash tools/test_equihash_zcash.c components/equihash/equihash_zcash.c
+          /tmp/test_equihash_zcash
+
       - name: esp-idf build
         uses: espressif/esp-idf-ci-action@v1
         with:

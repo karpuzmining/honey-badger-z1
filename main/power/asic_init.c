@@ -7,6 +7,7 @@
 #include "asic_common.h"
 #include "serial.h"
 #include "asic_reset.h"
+#include "device_config.h"
 
 static const char *TAG = "asic_init";
 
@@ -25,6 +26,12 @@ uint8_t asic_initialize(GlobalState *GLOBAL_STATE, asic_init_mode_t mode, uint32
                                      ? GLOBAL_STATE->DEVICE_CONFIG.family.asic.init_retry_attempts
                                      : 1;
     ESP_LOGI(TAG, "Starting ASIC initialization (%s mode)", mode_str);
+
+    if (GLOBAL_STATE->DEVICE_CONFIG.family.asic.id == BM1746) {
+        GLOBAL_STATE->SYSTEM_MODULE.asic_status = "BM1746 bring-up blocked on flash dump";
+        ESP_LOGE(TAG, "Skipping BM1746 UART/reset bring-up: Z1 Mini pins and protocol are unknown");
+        return 0;
+    }
 
     if (asic_reset(INIT_RESET_LOW_MS, INIT_RESET_RELEASE_MS) != ESP_OK) {
         GLOBAL_STATE->SYSTEM_MODULE.asic_status = "ASIC reset failed";

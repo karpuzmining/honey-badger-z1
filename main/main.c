@@ -38,7 +38,7 @@
 
 static GlobalState GLOBAL_STATE;
 
-static const char * TAG = "bitaxe";
+static const char * TAG = "honey-badger-z1";
 
 // SV2 certificate dates are only judged against a clock NTP has set.
 static void on_ntp_sync(struct timeval * tv)
@@ -124,7 +124,7 @@ void app_main(void)
         ESP_LOGE(TAG, "No PSRAM available on ESP32 device!");
     }
 
-    ESP_LOGI(TAG, "Welcome to the bitaxe - FOSS || GTFO!");
+    ESP_LOGI(TAG, "Honey Badger Z1 starting. Z1 Mini board support is incomplete; do not flash this build onto a miner.");
 
     if (xTaskCreateWithCaps(cpu_monitor_task, "cpu_monitor", 4096, (void *)&GLOBAL_STATE, 1, NULL, MALLOC_CAP_SPIRAM) != pdPASS) {
         ESP_LOGE(TAG, "Error creating cpu monitor task");
@@ -135,15 +135,6 @@ void app_main(void)
     }
 #endif
   
-    // Initialize RST pin to low early to minimize ASIC power consumption
-    ESP_ERROR_CHECK(asic_hold_reset_low());
-    ESP_LOGI(TAG, "RST pin initialized to low");
-
-    // Allow the ASIC reset line to settle before continuing startup.
-    vTaskDelay(100 / portTICK_PERIOD_MS);
-    // Init ADC
-    ADC_init();
-
     // initialize the ESP32 NVS
     if (nvs_config_init() != ESP_OK) {
         ESP_LOGE(TAG, "Failed to init NVS");
@@ -177,6 +168,16 @@ void app_main(void)
     if (device_config_init(&GLOBAL_STATE) != ESP_OK) {
         ESP_LOGE(TAG, "Failed to init device config");
         return;
+    }
+
+    if (GLOBAL_STATE.DEVICE_CONFIG.family.id == Z1MINI) {
+        ESP_LOGW(TAG, "Board 810 selected. Pin map is unknown, so ASIC reset, I2C, display, Ethernet, and mining stay disabled.");
+    } else {
+        ADC_init();
+        // Initialize RST pin to low to minimize ASIC power consumption
+        ESP_ERROR_CHECK(asic_hold_reset_low());
+        ESP_LOGI(TAG, "RST pin initialized to low");
+        vTaskDelay(100 / portTICK_PERIOD_MS);
     }
 
     // Init I2C

@@ -60,6 +60,7 @@ SRCS
     "./thermal/thermal.c"
     "./thermal/PID.c"
     "./power/TPS546.c"
+    "./power/ISL68127.c"
     "./power/DS4432U.c"
     "./power/INA260.c"
     "./power/power.c"
@@ -81,6 +82,7 @@ INCLUDE_DIRS
 
 REQUIRES
     "asic"
+    "equihash"
     "connect"
     "dns_server"
     "mining_job"

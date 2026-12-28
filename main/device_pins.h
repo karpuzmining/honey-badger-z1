@@ -44,6 +44,9 @@ extern const I80Pins ST7789_I80_PINS;
 #define BITAXE_ORIGINAL_PINS        BITAXE_ORIGINAL_DEVICE_PINS
 #define BITAXE_COLOR_PINS           BITAXE_COLOR_DEVICE_PINS
 
+/* Z1 Mini GPIO map is unknown until the flash dump or a schematic. */
+#define Z1_MINI_PINS                { .bap = NULL, .i2c = NULL, .i80 = NULL }
+
 esp_err_t device_pins_init(DevicePins * pins);
 
 #endif /* DEVICE_PINS_H_ */

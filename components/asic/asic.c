@@ -8,6 +8,7 @@
 #include "bm1368.h"
 #include "bm1370.h"
 #include "bm1373.h"
+#include "bm1746.h"
 
 #include "asic.h"
 #include "asic_common.h"
@@ -42,6 +43,9 @@ uint8_t ASIC_init(GlobalState * GLOBAL_STATE)
         case BM1373:
             chip_count = BM1373_init(GLOBAL_STATE);
             break;
+        case BM1746:
+            chip_count = BM1746_init(GLOBAL_STATE);
+            break;
         default:
             ESP_LOGE(TAG, "Unknown ASIC id %d", GLOBAL_STATE->DEVICE_CONFIG.family.asic.id);
             return 0;
@@ -68,6 +72,8 @@ task_result * ASIC_process_work(GlobalState * GLOBAL_STATE)
             return BM1370_process_work(GLOBAL_STATE);
         case BM1373:
             return BM1373_process_work(GLOBAL_STATE);
+        case BM1746:
+            return BM1746_process_work(GLOBAL_STATE);
     }
     ESP_LOGE(TAG, "Unknown ASIC id %d — cannot process work", GLOBAL_STATE->DEVICE_CONFIG.family.asic.id);
     return NULL;
@@ -86,6 +92,8 @@ int ASIC_set_max_baud(GlobalState * GLOBAL_STATE)
             return BM1370_set_max_baud();
         case BM1373:
             return BM1373_set_max_baud();
+        case BM1746:
+            return BM1746_set_max_baud();
     }
     ESP_LOGE(TAG, "Unknown ASIC id %d — cannot set max baud", GLOBAL_STATE->DEVICE_CONFIG.family.asic.id);
     return 0;
@@ -108,6 +116,9 @@ void ASIC_send_work(GlobalState * GLOBAL_STATE, const asic_job_t * next_job)
             break;
         case BM1373:
             BM1373_send_work(GLOBAL_STATE, next_job);
+            break;
+        case BM1746:
+            BM1746_send_work(GLOBAL_STATE, next_job);
             break;
         default:
             ESP_LOGE(TAG, "Unknown ASIC id %d — cannot send work", GLOBAL_STATE->DEVICE_CONFIG.family.asic.id);
@@ -133,6 +144,9 @@ void ASIC_set_version_mask(GlobalState * GLOBAL_STATE, uint32_t hw_version_mask)
         case BM1373:
             BM1373_set_version_mask(hw_version_mask);
             break;
+        case BM1746:
+            BM1746_set_version_mask(hw_version_mask);
+            break;
         default:
             ESP_LOGE(TAG, "Unknown ASIC id %d — cannot set version mask", GLOBAL_STATE->DEVICE_CONFIG.family.asic.id);
             break;
@@ -157,6 +171,9 @@ void ASIC_set_frequency(GlobalState * GLOBAL_STATE)
         case BM1373:
             do_frequency_transition(GLOBAL_STATE, BM1373_send_hash_frequency);
             break;
+        case BM1746:
+            BM1746_send_hash_frequency(GLOBAL_STATE->POWER_MANAGEMENT_MODULE.frequency_value);
+            return;
         default:
             ESP_LOGE(TAG, "Unknown ASIC id %d — cannot set frequency", GLOBAL_STATE->DEVICE_CONFIG.family.asic.id);
             return;
@@ -171,7 +188,10 @@ static bool asic_apply_nonce_space(GlobalState * GLOBAL_STATE)
     uint16_t stride = bm_address_stride(asic->addr_space, asic->max_addr_stride, asic_count);
     float freq = GLOBAL_STATE->POWER_MANAGEMENT_MODULE.actual_frequency;
 
-    if (asic->id == BM1397) {
+    if (asic->id == BM1397 || asic->id == BM1746) {
+        if (asic->id == BM1746) {
+            ESP_LOGW(TAG, "BM1746 nonce-space setup is blocked until the chip protocol is known");
+        }
         s_active_hcn = 0;
         ESP_LOGI(TAG, "%s x%d: %u cores (%u small), stride %u/%u @ %.1f MHz",
                  asic->name, asic_count, asic->core_count, asic->small_core_count,
@@ -251,6 +271,9 @@ void ASIC_read_registers(GlobalState * GLOBAL_STATE)
         case BM1373:
             BM1373_read_registers();
             break;
+        case BM1746:
+            BM1746_read_registers(GLOBAL_STATE);
+            break;
         default:
             ESP_LOGE(TAG, "Unknown ASIC id %d — cannot read registers", GLOBAL_STATE->DEVICE_CONFIG.family.asic.id);
             break;
@@ -309,6 +332,9 @@ void ASIC_set_difficulty(GlobalState * GLOBAL_STATE, uint8_t difficulty_power)
         case BM1373:
             BM1373_set_difficulty(difficulty_power);
             return;
+        case BM1746:
+            BM1746_set_difficulty(difficulty_power);
+            return;
     }
     ESP_LOGE(TAG, "Unknown ASIC id %d — cannot set difficulty", GLOBAL_STATE->DEVICE_CONFIG.family.asic.id);
 }
@@ -326,6 +352,8 @@ void ASIC_clear_work(GlobalState * GLOBAL_STATE)
         case BM1370:
         case BM1373:
             bm13xx_clear_work(&GLOBAL_STATE->job_store);
+            return;
+        case BM1746:
             return;
     }
     ESP_LOGE(TAG, "Unknown ASIC id %d — cannot clear work", GLOBAL_STATE->DEVICE_CONFIG.family.asic.id);
@@ -346,6 +374,8 @@ void ASIC_init_job_slots(GlobalState * GLOBAL_STATE)
         case BM1370:
         case BM1373:
             bm13xx_init_job_slots(&GLOBAL_STATE->job_store, BM13XX_JOB_SLOT_COUNT);
+            return;
+        case BM1746:
             return;
     }
     ESP_LOGE(TAG, "Unknown ASIC id %d — cannot init job slots", GLOBAL_STATE->DEVICE_CONFIG.family.asic.id);
