@@ -71,6 +71,14 @@ menu "Bitaxe Configuration"
         default 250
         help
             The BM1397 hash frequency
+
+    config HONEY_BADGER_Z1_ENABLE_MINING
+        bool "Enable experimental BM1746 Equihash init and framing on Z1 Mini"
+        default n
+        help
+            Enables BM1746 fast-baud switching (3,125,000), PLL programming,
+            and 146-byte Equihash work packet transmission on board 810.
+            Keep disabled until core-voltage sequencing is verified on hardware.
 endmenu
 
 menu "Stratum Configuration"

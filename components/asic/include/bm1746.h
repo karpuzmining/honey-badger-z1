@@ -1,15 +1,23 @@
 #ifndef BM1746_H_
 #define BM1746_H_
 
+#include <stdbool.h>
 #include <stdint.h>
 #include "asic.h"
 #include "asic_job.h"
+#include "bm1746_protocol.h"
 
 typedef struct GlobalState GlobalState;
 
 /*
- * Stock Z1 Mini UART is UART1 TX 17 / RX 18 at 115200.
- * Chip-ID reads use 55 AA framing. Job and solution frames are still unknown.
+ * Vimu Z1 Mini BM1746 driver (UART1 TX GPIO 17 / RX GPIO 18).
+ *
+ * Host-to-chip frames start with 0x55 0xAA, chip-to-host with 0xAA 0x55.
+ * Starts at 115200 baud (reg 0x1C = 0x07003A01) and switches to 3,125,000 baud
+ * (reg 0x1C = 0x07002001) once chip ID 0x1746 is confirmed.
+ *
+ * Full init, fast baud switch, PLL programming, and work dispatch remain
+ * guarded behind CONFIG_HONEY_BADGER_Z1_ENABLE_MINING (default n).
  */
 
 #define BM1746_OBSERVED_DEFAULT_FREQUENCY_MHZ 800
@@ -20,6 +28,8 @@ typedef struct GlobalState GlobalState;
 
 uint8_t BM1746_init(GlobalState * GLOBAL_STATE);
 void BM1746_send_work(GlobalState * GLOBAL_STATE, const asic_job_t * next_job);
+bool BM1746_send_zcash_header(uint8_t job_id, const uint8_t header140[BM1746_WORK_HEADER_LEN]);
+size_t BM1746_poll_rx(bm1746_solution_cb_t on_solution, void * ctx, uint16_t timeout_ms);
 void BM1746_set_version_mask(uint32_t version_mask);
 int BM1746_set_max_baud(void);
 float BM1746_send_hash_frequency(float frequency);
