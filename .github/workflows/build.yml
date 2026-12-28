@@ -26,8 +26,11 @@ jobs:
         target: esp32s3
         command: |
           GITHUB_ACTIONS="true" idf.py build && python tools/test_ca_bundle.py --build-dir build
-          echo 'CONFIG_HONEY_BADGER_Z1_ENABLE_MINING=y' > /tmp/z1_mining_on.defaults
+          printf '%s\n' 'CONFIG_HONEY_BADGER_Z1_ENABLE_MINING=y' 'CONFIG_PARTITION_TABLE_OFFSET=0x10000' 'CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions-z1-mini.csv"' > /tmp/z1_mining_on.defaults
           GITHUB_ACTIONS="true" idf.py -B build-z1-mining -DSDKCONFIG=/tmp/sdkconfig.z1_mining_on -DSDKCONFIG_DEFAULTS="sdkconfig.defaults;/tmp/z1_mining_on.defaults" build
+          grep -Fx 'CONFIG_HONEY_BADGER_Z1_ENABLE_MINING=y' /tmp/sdkconfig.z1_mining_on
+          grep -Fx 'CONFIG_PARTITION_TABLE_OFFSET=0x10000' /tmp/sdkconfig.z1_mining_on
+          grep -Fx 'CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions-z1-mini.csv"' /tmp/sdkconfig.z1_mining_on
         path: '.'
     - uses: actions/setup-python@v6
       with:
@@ -46,4 +49,14 @@ jobs:
       with:
         name: honey-badger-z1.bin
         path: ./build/honey-badger-z1.bin
-
+    - name: upload Z1 mining-enabled bench build
+      uses: actions/upload-artifact@v4
+      with:
+        name: honey-badger-z1-mining-bench
+        if-no-files-found: error
+        path: |
+          build-z1-mining/honey-badger-z1.bin
+          build-z1-mining/bootloader/bootloader.bin
+          build-z1-mining/partition_table/partition-table.bin
+          build-z1-mining/ota_data_initial.bin
+          build-z1-mining/flasher_args.json
