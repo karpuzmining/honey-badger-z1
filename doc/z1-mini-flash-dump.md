@@ -27,17 +27,32 @@ Stock I2C runs at 100 kHz. This tree still uses the inherited 400 kHz master clo
 
 ## Recovered device bring-up
 
-### ISL68127
+### ISL68127 and core power-up sequence
 
-- I2C address `0x50`
-- PAGE 0
+- I2C address `0x50`, PAGE 0 (`0x00 = 0`)
 - `IC_DEVICE_ID` register `0xAD`, expected value `0x49D22800`
+- `CLEAR_FAULTS` single-byte PMBus command `0x03` sent during `ISL68127::init` (`0x42017fb0` -> `0x420176bc`)
 - `VOUT_COMMAND` register `0x21`, written as millivolts
 - `READ_VOUT` register `0x8B`, signed millivolts (confirmed from stock `ISL68127::getVoltage`; `0x8D` is `READ_TEMPERATURE_1`)
-- Allowed range in the stock object: 0.70 V to 1.20 V
-- Default voltage 780 mV
+- Allowed range overridden by `Z1MINI` constructor (`0x42017068`): 0.70 V (`0x3f333333`) to 1.20 V (`0x3f99999a`)
+- Default/fallback voltage: 780 mV (`0x30c`)
 
-Honey Badger detects the regulator and reads VOUT via `0x8B`. It keeps core voltage at 0 V and holds GPIO 10 high (active-low disabled, matching stock `initBoard`: level `1` = buck off, level `0` = buck on).
+Recovered stock `Z1MINI::initAsics` (`0x42016c10`, `CONFIG_FREERTOS_HZ=1000`, 1 ms/tick):
+
+1. Drive GPIO 10 high (active-low buck off, `0x42016be4`) and GPIO 1 low (ASIC reset asserted, `0x42016bf4`).
+2. Wait 25 ms + 5 ms (30 ms total).
+3. Drive GPIO 10 low (active-low buck on, `0x42016bd4`) and wait 5 ms.
+4. Initialize ISL68127 (`0x42017fb0`): verify `IC_DEVICE_ID`, select PAGE 0, send `CLEAR_FAULTS` (`0x03`).
+5. Resolve target voltage in `[700, 1200]` mV (fall back to 780 mV if out of range, `0x42016cb1`) and write `VOUT_COMMAND` (`0x21`).
+6. Poll `READ_VOUT` (`0x8B`) every 5 ms, up to 40 polls, requiring 3 consecutive samples with `vout > 0` and `|vout - target| <= 30 mV` (`0x3cf5c28f` = 0.03 V).
+7. On failure, drive GPIO 10 high (buck off), keep GPIO 1 low, and abort BM1746 init.
+8. On confirmation, release GPIO 1 high (ASIC reset deasserted) and wait 310 ms (`0x136`) before `BM1746_init`.
+
+In Honey Badger Z1, this sequence is implemented behind `CONFIG_HONEY_BADGER_Z1_ENABLE_MINING` (default `n`). In the default build, GPIO 10 stays high, `VOUT_COMMAND` stays clamped to 0 V, GPIO 1 stays low, and `BM1746_init` returns 0 so `zcash_mining_task` does not start.
+
+### Board 810 selection
+
+`nvs_config.c` uses `CONFIG_DEFAULT_BOARD_VERSION` (Kconfig default `"000"`) when NVS has no `boardversion` key. `sdkconfig.defaults` sets `CONFIG_DEFAULT_BOARD_VERSION="810"` so Honey Badger Z1 builds select `Z1MINI` (board 810) on a fresh NVS without changing existing NVS on Bitaxe boards or upstream Kconfig defaults.
 
 ### EMC2302
 
@@ -68,7 +83,7 @@ Stock board 810 object:
 
 ## Still unknown or unimplemented
 
-- Core-voltage ramp and hardware power sequencing (releasing GPIO 10 low, writing `VOUT_COMMAND`, confirming `READ_VOUT`, then releasing `ASIC_RESET` high) — intentionally kept off behind `CONFIG_HONEY_BADGER_Z1_ENABLE_MINING=n` until verified on hardware
+- Hardware bench verification of the recovered power-up sequence and live BM1746 mining with `CONFIG_HONEY_BADGER_Z1_ENABLE_MINING=y` (kept off by default until tested on hardware)
 - Full W5500 Ethernet netif, DHCP, and the stock boot-loop around SPI DMA allocation (Wi-Fi networking is already wired)
 - Display rotation and any board-specific flip
 - Buttons

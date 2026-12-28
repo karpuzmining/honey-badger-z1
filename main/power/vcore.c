@@ -14,6 +14,7 @@
 #include "global_state.h"
 #include "device_config.h"
 #include "vcore.h"
+#include "sdkconfig.h"
 
 #define GPIO_ASIC_ENABLE CONFIG_GPIO_ASIC_ENABLE
 #define GPIO_PLUG_SENSE CONFIG_GPIO_PLUG_SENSE
@@ -100,12 +101,23 @@ static TPS546_CONFIG get_tps546_config(const FamilyConfig * family)
     return config;
 }
 
+esp_err_t VCORE_z1_set_buck_enable(bool enable)
+{
+#ifndef CONFIG_HONEY_BADGER_Z1_ENABLE_MINING
+    gpio_set_level(GPIO_ASIC_ENABLE, 1);
+    if (enable) {
+        ESP_LOGW(TAG, "Z1 Mini buck enable blocked: CONFIG_HONEY_BADGER_Z1_ENABLE_MINING is off (GPIO %d stays high)", GPIO_ASIC_ENABLE);
+        return ESP_ERR_NOT_SUPPORTED;
+    }
+    return ESP_OK;
+#else
+    /* Stock Z1 Mini GPIO 10 is active-low: 0 = buck on (0x42016bd4), 1 = buck off (0x42016be4). */
+    return gpio_set_level(GPIO_ASIC_ENABLE, enable ? 0 : 1);
+#endif
+}
+
 static void configure_asic_power_enable(GlobalState * GLOBAL_STATE)
 {
-    if (!(GLOBAL_STATE->DEVICE_CONFIG.plug_sense || GLOBAL_STATE->DEVICE_CONFIG.asic_enable)) {
-        return;
-    }
-
     if (GLOBAL_STATE->DEVICE_CONFIG.family.id == Z1MINI) {
         /* Stock Z1 Mini board init proves GPIO 10 is active-low (1 = buck off, 0 = buck on). */
         gpio_set_level(GPIO_ASIC_ENABLE, 1);
@@ -116,7 +128,15 @@ static void configure_asic_power_enable(GlobalState * GLOBAL_STATE)
         };
         gpio_config(&enable_conf);
         gpio_set_level(GPIO_ASIC_ENABLE, 1);
-        ESP_LOGW(TAG, "Z1 Mini ASIC enable GPIO %d held high (active-low disabled) until power sequencing is confirmed", GPIO_ASIC_ENABLE);
+#ifdef CONFIG_HONEY_BADGER_Z1_ENABLE_MINING
+        ESP_LOGI(TAG, "Z1 Mini ASIC enable GPIO %d initialized high (active-low buck off pending power-up sequence)", GPIO_ASIC_ENABLE);
+#else
+        ESP_LOGW(TAG, "Z1 Mini ASIC enable GPIO %d held high (active-low disabled; CONFIG_HONEY_BADGER_Z1_ENABLE_MINING is off)", GPIO_ASIC_ENABLE);
+#endif
+        return;
+    }
+
+    if (!(GLOBAL_STATE->DEVICE_CONFIG.plug_sense || GLOBAL_STATE->DEVICE_CONFIG.asic_enable)) {
         return;
     }
 
@@ -189,7 +209,21 @@ esp_err_t VCORE_set_voltage(GlobalState * GLOBAL_STATE, float core_voltage)
 
     // Enable/disable the ASIC power enable GPIO before touching the regulator
     if (GLOBAL_STATE->DEVICE_CONFIG.ISL68127) {
+#ifndef CONFIG_HONEY_BADGER_Z1_ENABLE_MINING
+        (void)VCORE_z1_set_buck_enable(false);
         return ISL68127_set_voltage(core_voltage);
+#else
+        if (core_voltage == 0.0f) {
+            return VCORE_z1_set_buck_enable(false);
+        }
+        int mv = (int)(core_voltage * 1000.0f + 0.5f);
+        if (mv < ISL68127_MIN_MV || mv > ISL68127_MAX_MV) {
+            ESP_LOGE(TAG, "Z1 Mini target voltage %.3f V out of allowed range [0.70, 1.20] V", core_voltage);
+            return ESP_ERR_INVALID_ARG;
+        }
+        ESP_RETURN_ON_ERROR(VCORE_z1_set_buck_enable(true), TAG, "Failed to enable Z1 Mini buck");
+        return ISL68127_set_voltage(core_voltage);
+#endif
     }
 
     if (GLOBAL_STATE->DEVICE_CONFIG.asic_enable) {
@@ -237,7 +271,10 @@ int16_t VCORE_get_voltage_min_mv(GlobalState * GLOBAL_STATE)
         // Round up so core_mv * domains never lands just below VOUT_MIN.
         return (int16_t) ceilf(config.TPS546_INIT_VOUT_MIN / domains * 1000.0f);
     }
-    return 0; // non-TPS546 boards have no PMBus minimum
+    if (GLOBAL_STATE->DEVICE_CONFIG.ISL68127) {
+        return ISL68127_MIN_MV;
+    }
+    return 0; // non-PMBus boards have no PMBus minimum
 }
 
 esp_err_t VCORE_check_fault(GlobalState * GLOBAL_STATE)

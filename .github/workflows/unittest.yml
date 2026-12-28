@@ -61,6 +61,15 @@ jobs:
             components/asic/bm1746_protocol.c
           /tmp/test_zcash_stratum
 
+      - name: Test Z1 Mini power-up sequence (MINING=OFF and MINING=ON)
+        run: |
+          gcc -std=c11 -Wall -Wextra -Werror -UCONFIG_HONEY_BADGER_Z1_ENABLE_MINING -I main/power \
+            -o /tmp/test_z1_power_seq_off tools/test_z1_power_seq.c main/power/z1_power_seq.c
+          /tmp/test_z1_power_seq_off
+          gcc -std=c11 -Wall -Wextra -Werror -DCONFIG_HONEY_BADGER_Z1_ENABLE_MINING=1 -I main/power \
+            -o /tmp/test_z1_power_seq_on tools/test_z1_power_seq.c main/power/z1_power_seq.c
+          /tmp/test_z1_power_seq_on
+
       - name: esp-idf build
         uses: espressif/esp-idf-ci-action@v1
         with:

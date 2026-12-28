@@ -24,7 +24,11 @@ jobs:
       with:
         esp_idf_version: v6.1
         target: esp32s3
-        command: GITHUB_ACTIONS="true" idf.py build && python tools/test_ca_bundle.py --build-dir build
+        command: |
+          GITHUB_ACTIONS="true" idf.py build && python tools/test_ca_bundle.py --build-dir build
+          printf 'CONFIG_HONEY_BADGER_Z1_ENABLE_MINING=y
+' > /tmp/z1_mining_on.defaults
+          GITHUB_ACTIONS="true" idf.py -B build-z1-mining -DSDKCONFIG=/tmp/sdkconfig.z1_mining_on -DSDKCONFIG_DEFAULTS="sdkconfig.defaults;/tmp/z1_mining_on.defaults" build
         path: '.'
     - uses: actions/setup-python@v6
       with:

@@ -3,20 +3,20 @@
 #include "esp_check.h"
 #include "esp_log.h"
 #include "i2c_bitaxe.h"
+#include "sdkconfig.h"
 
 static const char * TAG = "ISL68127";
 
 /* Recovered from the stock Z1 Mini image. */
 #define ISL68127_I2C_ADDR 0x50
 #define ISL68127_PAGE 0x00
+#define ISL68127_CLEAR_FAULTS 0x03
 #define ISL68127_VOUT_COMMAND 0x21
 #define ISL68127_READ_VOUT 0x8B /* PMBus READ_VOUT (0x8D is READ_TEMPERATURE_1) */
 #define ISL68127_IC_DEVICE_ID 0xAD
 #define ISL68127_DEVICE_ID 0x49D22800u
-#define ISL68127_MIN_MV 700
-#define ISL68127_MAX_MV 1200
 
-static i2c_master_dev_handle_t isl_dev_handle;
+static i2c_master_dev_handle_t isl_dev_handle = NULL;
 static bool isl_ready = false;
 
 static esp_err_t isl_select_page(void)
@@ -24,10 +24,26 @@ static esp_err_t isl_select_page(void)
     return i2c_bitaxe_register_write_byte(isl_dev_handle, ISL68127_PAGE, 0);
 }
 
+bool ISL68127_is_ready(void)
+{
+    return isl_ready;
+}
+
+esp_err_t ISL68127_clear_faults(void)
+{
+    if (isl_dev_handle == NULL) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    ESP_RETURN_ON_ERROR(isl_select_page(), TAG, "Failed to select PAGE 0");
+    return i2c_bitaxe_register_write_addr(isl_dev_handle, ISL68127_CLEAR_FAULTS);
+}
+
 esp_err_t ISL68127_init(void)
 {
     isl_ready = false;
-    ESP_RETURN_ON_ERROR(i2c_bitaxe_add_device(ISL68127_I2C_ADDR, &isl_dev_handle, TAG), TAG, "Failed to add ISL68127");
+    if (isl_dev_handle == NULL) {
+        ESP_RETURN_ON_ERROR(i2c_bitaxe_add_device(ISL68127_I2C_ADDR, &isl_dev_handle, TAG), TAG, "Failed to add ISL68127");
+    }
 
     uint8_t id_bytes[4] = {0};
     ESP_RETURN_ON_ERROR(i2c_bitaxe_register_read(isl_dev_handle, ISL68127_IC_DEVICE_ID, id_bytes, sizeof(id_bytes)),
@@ -43,6 +59,11 @@ esp_err_t ISL68127_init(void)
     }
 
     ESP_RETURN_ON_ERROR(isl_select_page(), TAG, "Failed to select PAGE 0");
+    esp_err_t clear_err = i2c_bitaxe_register_write_addr(isl_dev_handle, ISL68127_CLEAR_FAULTS);
+    if (clear_err != ESP_OK) {
+        ESP_LOGW(TAG, "ISL68127 CLEAR_FAULTS (0x03) returned %s", esp_err_to_name(clear_err));
+    }
+
     isl_ready = true;
     ESP_LOGI(TAG, "ISL68127 ready at I2C 0x%02X PAGE 0", ISL68127_I2C_ADDR);
     return ESP_OK;
@@ -55,11 +76,18 @@ esp_err_t ISL68127_set_voltage(float core_voltage)
         return ESP_ERR_INVALID_STATE;
     }
 
-    /* Keep the core rail down until BM1746 job framing is implemented. */
+#ifndef CONFIG_HONEY_BADGER_Z1_ENABLE_MINING
+    /* Keep the core rail down when Z1 Mini mining is disabled. */
     if (core_voltage != 0.0f) {
-        ESP_LOGW(TAG, "ISL68127 voltage write held at 0 V (requested %.3f V): BM1746 mining is not enabled", core_voltage);
+        ESP_LOGW(TAG, "ISL68127 voltage write held at 0 V (requested %.3f V): CONFIG_HONEY_BADGER_Z1_ENABLE_MINING is off", core_voltage);
         core_voltage = 0.0f;
     }
+#else
+    /* Stock ISL68127::setVoltage(0.0f) returns without writing VOUT_COMMAND; GPIO 10 disables the buck. */
+    if (core_voltage == 0.0f) {
+        return ESP_OK;
+    }
+#endif
 
     int mv = (int)(core_voltage * 1000.0f + 0.5f);
     if (core_voltage == 0.0f) {

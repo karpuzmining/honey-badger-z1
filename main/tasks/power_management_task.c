@@ -4,6 +4,7 @@
 #include "global_state.h"
 #include "nvs_config.h"
 #include "vcore.h"
+#include "z1_power_seq.h"
 #include "thermal.h"
 #include "power.h"
 #include "asic.h"
@@ -68,12 +69,14 @@ static uint8_t mining_start(GlobalState * GLOBAL_STATE)
 
     POWER_MANAGEMENT_init_frequency(GLOBAL_STATE);
 
-    // Restore voltage from NVS
-    uint16_t voltage = nvs_config_get_u16(NVS_CONFIG_ASIC_VOLTAGE);
-    VCORE_set_voltage(GLOBAL_STATE, (double) voltage / 1000.0);
+    if (GLOBAL_STATE->DEVICE_CONFIG.family.id != Z1MINI) {
+        // Restore voltage from NVS
+        uint16_t voltage = nvs_config_get_u16(NVS_CONFIG_ASIC_VOLTAGE);
+        VCORE_set_voltage(GLOBAL_STATE, (double) voltage / 1000.0);
 
-    // Wait for voltage to stabilize before touching the ASIC
-    vTaskDelay(500 / portTICK_PERIOD_MS);
+        // Wait for voltage to stabilize before touching the ASIC
+        vTaskDelay(500 / portTICK_PERIOD_MS);
+    }
 
     // Clear any accumulated UART garbage before init
     uart_flush(UART_NUM_1);
@@ -276,7 +279,17 @@ void POWER_MANAGEMENT_task(void * pvParameters)
                                  ? GLOBAL_STATE-> DEVICE_CONFIG.family.asic.default_frequency_mhz
                                  : nvs_config_get_float(NVS_CONFIG_ASIC_FREQUENCY);
 
-        if (core_voltage != last_core_voltage) {
+        if (GLOBAL_STATE->DEVICE_CONFIG.family.id == Z1MINI) {
+            /* Let asic_initialize() run the Z1 power-up sequence; only apply runtime changes once initialized. */
+            if (GLOBAL_STATE->ASIC_initalized) {
+                uint16_t resolved_mv = z1_power_resolve_target_mv(core_voltage);
+                if (resolved_mv != last_core_voltage) {
+                    ESP_LOGI(TAG, "setting new Z1 Mini vcore voltage to %umV", resolved_mv);
+                    VCORE_set_voltage(GLOBAL_STATE, (double) resolved_mv / 1000.0);
+                    last_core_voltage = resolved_mv;
+                }
+            }
+        } else if (core_voltage != last_core_voltage) {
             ESP_LOGI(TAG, "setting new vcore voltage to %umV", core_voltage);
             VCORE_set_voltage(GLOBAL_STATE, (double) core_voltage / 1000.0);
             last_core_voltage = core_voltage;

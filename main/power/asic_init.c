@@ -9,6 +9,11 @@
 #include "asic_reset.h"
 #include "device_config.h"
 #include "bm1746.h"
+#include "ISL68127.h"
+#include "vcore.h"
+#include "z1_power_seq.h"
+#include "nvs_config.h"
+#include "sdkconfig.h"
 
 static const char *TAG = "asic_init";
 
@@ -20,6 +25,47 @@ static const char *TAG = "asic_init";
 
 #define ASIC_UART_SETTLE_MS 20
 
+#ifdef CONFIG_HONEY_BADGER_Z1_ENABLE_MINING
+static bool z1_set_buck_cb(bool enable, void * ctx)
+{
+    (void)ctx;
+    return VCORE_z1_set_buck_enable(enable) == ESP_OK;
+}
+
+static bool z1_set_reset_cb(bool release_high, void * ctx)
+{
+    (void)ctx;
+    return (release_high ? asic_release_reset_high() : asic_hold_reset_low()) == ESP_OK;
+}
+
+static bool z1_prep_reg_cb(void * ctx)
+{
+    (void)ctx;
+    if (!ISL68127_is_ready()) {
+        return ISL68127_init() == ESP_OK;
+    }
+    return ISL68127_clear_faults() == ESP_OK;
+}
+
+static bool z1_write_vout_cb(uint16_t mv, void * ctx)
+{
+    (void)ctx;
+    return ISL68127_set_voltage((float)mv / 1000.0f) == ESP_OK;
+}
+
+static int16_t z1_read_vout_cb(void * ctx)
+{
+    (void)ctx;
+    return ISL68127_get_voltage_mv();
+}
+
+static void z1_delay_cb(uint32_t ms, void * ctx)
+{
+    (void)ctx;
+    vTaskDelay(pdMS_TO_TICKS(ms));
+}
+#endif
+
 uint8_t asic_initialize(GlobalState *GLOBAL_STATE, asic_init_mode_t mode, uint32_t stabilization_delay_ms)
 {
     const char *mode_str = (mode == ASIC_INIT_COLD_BOOT) ? "cold boot" : "recovery";
@@ -30,13 +76,57 @@ uint8_t asic_initialize(GlobalState *GLOBAL_STATE, asic_init_mode_t mode, uint32
 
     if (GLOBAL_STATE->DEVICE_CONFIG.family.asic.id == BM1746) {
 #ifdef CONFIG_HONEY_BADGER_Z1_ENABLE_MINING
-        ESP_LOGI(TAG, "Initializing BM1746 Equihash ASIC");
+        ESP_LOGI(TAG, "Starting Z1 Mini power-up sequence and BM1746 Equihash ASIC init");
+
+        const z1_power_ops_t ops = {
+            .set_buck_enable = z1_set_buck_cb,
+            .set_asic_reset = z1_set_reset_cb,
+            .prepare_regulator = z1_prep_reg_cb,
+            .write_vout_mv = z1_write_vout_cb,
+            .read_vout_mv = z1_read_vout_cb,
+            .delay_ms = z1_delay_cb,
+        };
+
+        uint16_t requested_mv = nvs_config_has_key(NVS_CONFIG_ASIC_VOLTAGE)
+                                    ? nvs_config_get_u16(NVS_CONFIG_ASIC_VOLTAGE)
+                                    : GLOBAL_STATE->DEVICE_CONFIG.family.asic.default_voltage_mv;
+        uint16_t applied_mv = 0;
+        int16_t last_vout_mv = 0;
+        z1_power_seq_result_t seq = z1_power_up_sequence(&ops, GLOBAL_STATE, requested_mv, &applied_mv, &last_vout_mv);
+        if (seq != Z1_POWER_SEQ_OK) {
+            ESP_LOGE(TAG, "Z1 Mini core supply not confirmed (result=%d, READ_VOUT=%d mV, target=%u mV); aborting BM1746 init",
+                     (int)seq, (int)last_vout_mv, (unsigned)applied_mv);
+            GLOBAL_STATE->ASIC_initalized = false;
+            GLOBAL_STATE->SYSTEM_MODULE.asic_status = "Z1 core supply failed";
+            return 0;
+        }
+
+        if (!nvs_config_has_key(NVS_CONFIG_ASIC_FREQUENCY) ||
+            GLOBAL_STATE->POWER_MANAGEMENT_MODULE.frequency_value < (float)BM1746_PLL_MIN_MHZ ||
+            GLOBAL_STATE->POWER_MANAGEMENT_MODULE.frequency_value > (float)BM1746_PLL_MAX_MHZ) {
+            GLOBAL_STATE->POWER_MANAGEMENT_MODULE.frequency_value =
+                (float)GLOBAL_STATE->DEVICE_CONFIG.family.asic.default_frequency_mhz;
+        }
+
         uint8_t chips = BM1746_init(GLOBAL_STATE);
-        GLOBAL_STATE->ASIC_initalized = (chips > 0);
-        GLOBAL_STATE->SYSTEM_MODULE.asic_status = (chips > 0) ? "BM1746 ready" : "BM1746 not detected";
+        if (chips == 0) {
+            ESP_LOGE(TAG, "BM1746 init failed after core power-up; cutting buck and holding reset low");
+            (void)VCORE_z1_set_buck_enable(false);
+            (void)asic_hold_reset_low();
+            GLOBAL_STATE->ASIC_initalized = false;
+            GLOBAL_STATE->SYSTEM_MODULE.asic_status = "BM1746 not detected";
+            return 0;
+        }
+
+        GLOBAL_STATE->ASIC_initalized = true;
+        GLOBAL_STATE->SYSTEM_MODULE.asic_status = "BM1746 ready";
+        if (stabilization_delay_ms > 0) {
+            vTaskDelay(pdMS_TO_TICKS(stabilization_delay_ms));
+        }
         return chips;
 #else
-        ESP_LOGW(TAG, "BM1746 mining stays off: probing chip ID only, ASIC reset remains asserted");
+        ESP_LOGW(TAG, "BM1746 mining stays off: probing chip ID only, buck off and ASIC reset asserted");
+        (void)VCORE_z1_set_buck_enable(false);
         (void)asic_hold_reset_low();
         uint8_t chips = BM1746_init(GLOBAL_STATE);
         GLOBAL_STATE->SYSTEM_MODULE.asic_status = "BM1746 mining disabled";

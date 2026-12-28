@@ -63,6 +63,7 @@ SRCS
     "./thermal/PID.c"
     "./power/TPS546.c"
     "./power/ISL68127.c"
+    "./power/z1_power_seq.c"
     "./power/DS4432U.c"
     "./power/INA260.c"
     "./power/power.c"
