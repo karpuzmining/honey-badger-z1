@@ -365,9 +365,11 @@ bool BM1746_send_zcash_header(uint8_t job_id, const uint8_t header140[BM1746_WOR
 typedef struct {
     bool have_high;
     uint8_t high;
+    uint32_t high_reply;
     bool valid;
     float temp_c;
     int64_t updated_us;
+    bm1746_tmp451_filter_t filter;
 } bm1746_tmp451_channel_t;
 
 static bm1746_tmp451_channel_t s_tmp451_remote;
@@ -379,17 +381,114 @@ static bm1746_tmp451_channel_t s_tmp451_local;
  */
 static volatile uint8_t s_tmp451_config = 0xFFu;
 static volatile bool s_tmp451_config_seen = false;
-static uint32_t s_tmp451_log_count = 0;
+static uint32_t s_tmp451_read_count = 0;
 static volatile bool s_tmp451_remote_open = false;
-static volatile uint8_t s_tmp451_pending_reg = 0xFFu;
 
 #define BM1746_TMP451_STALE_US 10000000LL
+#define BM1746_TMP451_INFO_READS 20u
+#define BM1746_TMP451_READ_ATTEMPTS 3u
+#define BM1746_TMP451_REPLY_WAIT_MS 100u
 
-static void tmp451_store(bm1746_tmp451_channel_t * ch, uint8_t high, uint8_t low)
+/* Synchronous TMP451 transaction state (stock readreg 0x4207a418). */
+static bool s_tmp451_sync_active = false;
+static bool s_tmp451_sync_waiting = false;
+static uint8_t s_tmp451_sync_reg = 0xFFu;
+static bool s_tmp451_sync_got = false;
+#ifdef CONFIG_HONEY_BADGER_Z1_ENABLE_MINING
+static bm1746_solution_cb_t s_runtime_solution_cb = NULL;
+static void * s_runtime_solution_ctx = NULL;
+#endif
+
+static bool tmp451_log_info(void)
 {
-    ch->temp_c = bm1746_tmp451_convert(high, low, true);
-    ch->valid = true;
-    ch->updated_us = esp_timer_get_time();
+    return s_tmp451_read_count <= BM1746_TMP451_INFO_READS;
+}
+
+static void tmp451_store(bm1746_tmp451_channel_t * ch, const char * name, uint8_t high, uint8_t low,
+                         uint32_t low_reply)
+{
+    float sample = bm1746_tmp451_convert(high, low, true);
+    int64_t now = esp_timer_get_time();
+    float accepted = 0.0f;
+    bool ok = bm1746_tmp451_filter_sample(&ch->filter, sample, now, &accepted);
+    if (ok) {
+        ch->temp_c = accepted;
+        ch->valid = true;
+        ch->updated_us = now;
+    } else {
+        /* Implausible for this cycle: report unknown, never an overheat. */
+        ch->valid = false;
+    }
+    if (tmp451_log_info() || !ok) {
+        if (ok) {
+            ESP_LOGI(TAG, "TMP451 %s hi_reply=0x%08lX lo_reply=0x%08lX echo=0x%02X hi=0x%02X lo=0x%02X extended=%.4fC accepted",
+                     name, (unsigned long)ch->high_reply, (unsigned long)low_reply,
+                     (unsigned)((low_reply >> 8) & 0xFFu), high, low, sample);
+        } else {
+            ESP_LOGI(TAG, "TMP451 %s hi_reply=0x%08lX lo_reply=0x%08lX echo=0x%02X hi=0x%02X lo=0x%02X extended=%.4fC rejected as implausible, unknown this cycle",
+                     name, (unsigned long)ch->high_reply, (unsigned long)low_reply,
+                     (unsigned)((low_reply >> 8) & 0xFFu), high, low, sample);
+        }
+    } else {
+        ESP_LOGD(TAG, "TMP451 %s hi=0x%02X lo=0x%02X extended=%.4fC", name, high, low, sample);
+    }
+}
+
+static void tmp451_handle_data(uint8_t pending, uint32_t reply, uint8_t data)
+{
+    switch (pending) {
+    case BM1746_TMP451_REG_CONFIG:
+        s_tmp451_config = data;
+        s_tmp451_config_seen = true;
+        if (tmp451_log_info()) {
+            ESP_LOGI(TAG, "TMP451 config reply 0x%08lX echo=0x%02X data=0x%02X range_bit=%u",
+                     (unsigned long)reply, (unsigned)((reply >> 8) & 0xFFu), data,
+                     (unsigned)((data & BM1746_TMP451_CONFIG_RANGE_BIT) != 0u));
+        }
+        if ((data & BM1746_TMP451_CONFIG_RANGE_BIT) == 0u) {
+            ESP_LOGW(TAG, "TMP451 config readback 0x%02X lacks RANGE bit; still decoding as extended (raw - 64)", data);
+        }
+        break;
+    case BM1746_TMP451_REG_STATUS:
+        s_tmp451_remote_open = (data & BM1746_TMP451_STATUS_OPEN_BIT) != 0u;
+        if (tmp451_log_info()) {
+            ESP_LOGI(TAG, "TMP451 status reply 0x%08lX echo=0x%02X data=0x%02X",
+                     (unsigned long)reply, (unsigned)((reply >> 8) & 0xFFu), data);
+        }
+        break;
+    case BM1746_TMP451_REG_REMOTE_HI:
+        s_tmp451_remote.high = data;
+        s_tmp451_remote.high_reply = reply;
+        s_tmp451_remote.have_high = true;
+        if (tmp451_log_info()) {
+            ESP_LOGI(TAG, "TMP451 remote high reply 0x%08lX echo=0x%02X data=0x%02X",
+                     (unsigned long)reply, (unsigned)((reply >> 8) & 0xFFu), data);
+        }
+        break;
+    case BM1746_TMP451_REG_REMOTE_LO:
+        if (s_tmp451_remote.have_high) {
+            tmp451_store(&s_tmp451_remote, "remote", s_tmp451_remote.high, data, reply);
+        }
+        s_tmp451_remote.have_high = false;
+        break;
+    case BM1746_TMP451_REG_LOCAL_HI:
+        s_tmp451_local.high = data;
+        s_tmp451_local.high_reply = reply;
+        s_tmp451_local.have_high = true;
+        if (tmp451_log_info()) {
+            ESP_LOGI(TAG, "TMP451 local high reply 0x%08lX echo=0x%02X data=0x%02X",
+                     (unsigned long)reply, (unsigned)((reply >> 8) & 0xFFu), data);
+        }
+        break;
+    case BM1746_TMP451_REG_LOCAL_LO:
+        if (s_tmp451_local.have_high) {
+            tmp451_store(&s_tmp451_local, "local", s_tmp451_local.high, data, reply);
+        }
+        s_tmp451_local.have_high = false;
+        break;
+    default:
+        break;
+    }
 }
 
 static void on_runtime_short_resp(const bm1746_short_resp_t * resp, void * ctx)
@@ -398,79 +497,79 @@ static void on_runtime_short_resp(const bm1746_short_resp_t * resp, void * ctx)
     if (resp == NULL || resp->reg != BM1746_REG_I2C_CTRL) {
         return;
     }
-    uint8_t pending = s_tmp451_pending_reg;
-    uint8_t data = 0;
-    if (pending == 0xFFu || !bm1746_tmp451_decode_reply(resp->value, pending, &data)) {
+    if (!s_tmp451_sync_active || !s_tmp451_sync_waiting) {
+        /* Stock clears its reply flag right before sending the register read,
+         * so a reply that arrives outside the wait window is stale. */
+        ESP_LOGI(TAG, "TMP451 stale reply 0x%08lX reg=0x%02X echo=0x%02X data=0x%02X extra=0x%02X dropped",
+                 (unsigned long)resp->value, resp->reg, (unsigned)((resp->value >> 8) & 0xFFu),
+                 (unsigned)(resp->value & 0xFFu), resp->extra);
         return;
     }
-    s_tmp451_pending_reg = 0xFFu;
-
-    switch (pending) {
-    case BM1746_TMP451_REG_CONFIG:
-        s_tmp451_config = data;
-        s_tmp451_config_seen = true;
-        if (s_tmp451_log_count < 6u) {
-            ESP_LOGI(TAG, "TMP451 config reply 0x%08lX data=0x%02X range_bit=%u",
-                     (unsigned long)resp->value, data, (unsigned)((data & BM1746_TMP451_CONFIG_RANGE_BIT) != 0u));
-        } else {
-            ESP_LOGD(TAG, "TMP451 config reply 0x%08lX data=0x%02X range_bit=%u",
-                     (unsigned long)resp->value, data, (unsigned)((data & BM1746_TMP451_CONFIG_RANGE_BIT) != 0u));
-        }
-        if ((data & BM1746_TMP451_CONFIG_RANGE_BIT) == 0u) {
-            ESP_LOGW(TAG, "TMP451 config readback 0x%02X lacks RANGE bit; still decoding as extended (raw - 64)", data);
-        }
-        break;
-    case BM1746_TMP451_REG_STATUS:
-        s_tmp451_remote_open = (data & BM1746_TMP451_STATUS_OPEN_BIT) != 0u;
-        break;
-    case BM1746_TMP451_REG_REMOTE_HI:
-        s_tmp451_remote.high = data;
-        s_tmp451_remote.have_high = true;
-        break;
-    case BM1746_TMP451_REG_REMOTE_LO:
-        if (s_tmp451_remote.have_high) {
-            tmp451_store(&s_tmp451_remote, s_tmp451_remote.high, data);
-            {
-                float ext = bm1746_tmp451_convert(s_tmp451_remote.high, data, true);
-                float std = bm1746_tmp451_convert(s_tmp451_remote.high, data, false);
-                if (s_tmp451_log_count < 6u) {
-                    ESP_LOGI(TAG, "TMP451 remote reply 0x%08lX hi=0x%02X lo=0x%02X extended=%.4fC standard=%.4fC config=%s0x%02X",
-                             (unsigned long)resp->value, s_tmp451_remote.high, data, ext, std,
-                             s_tmp451_config_seen ? "" : "unread/", s_tmp451_config);
-                } else {
-                    ESP_LOGD(TAG, "TMP451 remote reply 0x%08lX hi=0x%02X lo=0x%02X extended=%.4fC standard=%.4fC",
-                             (unsigned long)resp->value, s_tmp451_remote.high, data, ext, std);
-                }
-                s_tmp451_log_count++;
-            }
-        }
-        break;
-    case BM1746_TMP451_REG_LOCAL_HI:
-        s_tmp451_local.high = data;
-        s_tmp451_local.have_high = true;
-        break;
-    case BM1746_TMP451_REG_LOCAL_LO:
-        if (s_tmp451_local.have_high) {
-            tmp451_store(&s_tmp451_local, s_tmp451_local.high, data);
-            {
-                float ext = bm1746_tmp451_convert(s_tmp451_local.high, data, true);
-                float std = bm1746_tmp451_convert(s_tmp451_local.high, data, false);
-                if (s_tmp451_log_count < 6u) {
-                    ESP_LOGI(TAG, "TMP451 local reply 0x%08lX hi=0x%02X lo=0x%02X extended=%.4fC standard=%.4fC config=%s0x%02X",
-                             (unsigned long)resp->value, s_tmp451_local.high, data, ext, std,
-                             s_tmp451_config_seen ? "" : "unread/", s_tmp451_config);
-                } else {
-                    ESP_LOGD(TAG, "TMP451 local reply 0x%08lX hi=0x%02X lo=0x%02X extended=%.4fC standard=%.4fC",
-                             (unsigned long)resp->value, s_tmp451_local.high, data, ext, std);
-                }
-                s_tmp451_log_count++;
-            }
-        }
-        break;
-    default:
-        break;
+    uint8_t data = 0;
+    bm1746_tmp451_reply_status_t st = bm1746_tmp451_check_reply(resp->value, resp->extra, s_tmp451_sync_reg, &data);
+    if (st != BM1746_TMP451_REPLY_OK) {
+        ESP_LOGI(TAG, "TMP451 reply 0x%08lX extra=0x%02X rejected for reg 0x%02X: %s (echo=0x%02X addr=%u)",
+                 (unsigned long)resp->value, resp->extra, s_tmp451_sync_reg,
+                 bm1746_tmp451_reply_status_str(st), (unsigned)((resp->value >> 8) & 0xFFu),
+                 (unsigned)((resp->value >> 17) & 0x7Fu));
+        return;
+    }
+    if (!s_tmp451_sync_got) {
+        s_tmp451_sync_got = true;
+        tmp451_handle_data(s_tmp451_sync_reg, resp->value, data);
     }
 }
+
+#ifdef CONFIG_HONEY_BADGER_Z1_ENABLE_MINING
+static void tmp451_forward_solution(const bm1746_solution_t * sol, void * ctx)
+{
+    (void)ctx;
+    if (s_runtime_solution_cb != NULL) {
+        s_runtime_solution_cb(sol, s_runtime_solution_ctx);
+    }
+}
+
+/* Read and parse whatever is already buffered. Solutions are forwarded. */
+static void tmp451_drain_rx(void)
+{
+    uint8_t rx_buf[256];
+    for (int i = 0; i < 8; i++) {
+        int received = SERIAL_rx(rx_buf, (uint16_t)sizeof(rx_buf), 0u);
+        if (received <= 0) {
+            return;
+        }
+        bm1746_stream_parser_feed(&s_parser, rx_buf, (size_t)received, on_runtime_short_resp,
+                                  tmp451_forward_solution, NULL);
+        if (received < (int)sizeof(rx_buf)) {
+            return;
+        }
+    }
+}
+
+/* Wait for the reply to the outstanding register 0x20 read. */
+static bool tmp451_wait_reply(uint16_t timeout_ms)
+{
+    uint8_t rx_buf[256];
+    int64_t deadline = esp_timer_get_time() + (int64_t)timeout_ms * 1000;
+    while (!s_tmp451_sync_got) {
+        int64_t left_us = deadline - esp_timer_get_time();
+        if (left_us <= 0) {
+            break;
+        }
+        uint16_t slice_ms = (uint16_t)(left_us / 1000) + 1u;
+        if (slice_ms > 10u) {
+            slice_ms = 10u;
+        }
+        int received = SERIAL_rx(rx_buf, (uint16_t)sizeof(rx_buf), slice_ms);
+        if (received > 0) {
+            bm1746_stream_parser_feed(&s_parser, rx_buf, (size_t)received, on_runtime_short_resp,
+                                      tmp451_forward_solution, NULL);
+        }
+    }
+    return s_tmp451_sync_got;
+}
+
+#endif
 
 size_t BM1746_poll_rx(bm1746_solution_cb_t on_solution, void * ctx, uint16_t timeout_ms)
 {
@@ -487,15 +586,13 @@ size_t BM1746_poll_rx(bm1746_solution_cb_t on_solution, void * ctx, uint16_t tim
         }
         return 0;
     }
+#ifdef CONFIG_HONEY_BADGER_Z1_ENABLE_MINING
+    s_runtime_solution_cb = on_solution;
+    s_runtime_solution_ctx = ctx;
+#endif
     ensure_parser_init();
     uint8_t rx_buf[256];
     int received = SERIAL_rx(rx_buf, (uint16_t)sizeof(rx_buf), timeout_ms);
-    if (received <= 0) {
-        if (s_uart_mutex != NULL) {
-            (void)xSemaphoreGive(s_uart_mutex);
-        }
-        return 0;
-    }
     if (received > 0) {
         bm1746_stream_parser_feed(&s_parser, rx_buf, (size_t)received, on_runtime_short_resp, on_solution, ctx);
     }
@@ -514,14 +611,46 @@ bool BM1746_request_tmp451_read(uint8_t tmp_reg)
     if (s_uart_reserved) {
         return false;
     }
-    uint32_t req = bm1746_pack_i2c_misc_ctrl(BM1746_TMP451_I2C_ADDR, tmp_reg, false, 0u);
-    s_tmp451_pending_reg = tmp_reg;
-    if (!bm1746_tx_write_reg(false, 0x00u, BM1746_REG_I2C_CTRL, req)) {
-        s_tmp451_pending_reg = 0xFFu;
+    uart_mutex_ensure();
+    if (s_uart_mutex != NULL && xSemaphoreTake(s_uart_mutex, pdMS_TO_TICKS(100)) != pdTRUE) {
         return false;
     }
-    vTaskDelay(pdMS_TO_TICKS(20));
-    return bm1746_tx_read_reg(false, 0x00u, BM1746_REG_I2C_CTRL);
+    ensure_parser_init();
+    s_tmp451_read_count++;
+    s_tmp451_sync_active = true;
+    s_tmp451_sync_waiting = false;
+    s_tmp451_sync_reg = tmp_reg;
+
+    /* Drop replies left over from earlier transactions, keeping solutions. */
+    tmp451_drain_rx();
+
+    uint32_t req = bm1746_pack_i2c_misc_ctrl(BM1746_TMP451_I2C_ADDR, tmp_reg, false, 0u);
+    bool ok = false;
+    if (bm1746_tx_write_reg(false, 0x00u, BM1746_REG_I2C_CTRL, req)) {
+        vTaskDelay(pdMS_TO_TICKS(20));
+        for (uint32_t attempt = 0; attempt < BM1746_TMP451_READ_ATTEMPTS && !ok; attempt++) {
+            /* Stock clears the reply flag after the settle delay, before the read. */
+            s_tmp451_sync_waiting = false;
+            tmp451_drain_rx();
+            s_tmp451_sync_got = false;
+            s_tmp451_sync_waiting = true;
+            if (!bm1746_tx_read_reg(false, 0x00u, BM1746_REG_I2C_CTRL)) {
+                s_tmp451_sync_waiting = false;
+                break;
+            }
+            ok = tmp451_wait_reply(BM1746_TMP451_REPLY_WAIT_MS);
+            s_tmp451_sync_waiting = false;
+            if (!ok) {
+                ESP_LOGI(TAG, "TMP451 read of reg 0x%02X attempt %lu got no matching reply",
+                         tmp_reg, (unsigned long)(attempt + 1u));
+            }
+        }
+    }
+    s_tmp451_sync_active = false;
+    if (s_uart_mutex != NULL) {
+        (void)xSemaphoreGive(s_uart_mutex);
+    }
+    return ok;
 #endif
 }
 
@@ -555,13 +684,14 @@ void BM1746_tmp451_reset_cache(void)
 {
     s_tmp451_config = 0xFFu;
     s_tmp451_config_seen = false;
-    s_tmp451_log_count = 0;
+    s_tmp451_read_count = 0;
+    bm1746_tmp451_filter_reset(&s_tmp451_remote.filter);
+    bm1746_tmp451_filter_reset(&s_tmp451_local.filter);
     s_tmp451_remote.valid = false;
     s_tmp451_remote.have_high = false;
     s_tmp451_local.valid = false;
     s_tmp451_local.have_high = false;
     s_tmp451_remote_open = false;
-    s_tmp451_pending_reg = 0xFFu;
 }
 
 void BM1746_send_work(GlobalState * GLOBAL_STATE, const asic_job_t * next_job)

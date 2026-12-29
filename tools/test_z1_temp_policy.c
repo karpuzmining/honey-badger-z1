@@ -14,6 +14,78 @@ static void expect_close(const char * name, float got, float want)
     }
 }
 
+static void test_reply_words_from_boot_44d2d5d(void)
+{
+    uint8_t data = 0;
+    /* Good replies logged in boot-44d2d5d.log: echo matches the requested register. */
+    assert(bm1746_tmp451_check_reply(0x8198105Fu, 0u, 0x10u, &data) == BM1746_TMP451_REPLY_OK && data == 0x5Fu);
+    assert(bm1746_tmp451_check_reply(0x8198155Au, 0u, 0x15u, &data) == BM1746_TMP451_REPLY_OK && data == 0x5Au);
+    assert(bm1746_tmp451_check_reply(0x81980300u, 0u, 0x03u, &data) == BM1746_TMP451_REPLY_OK && data == 0x00u);
+    assert(bm1746_tmp451_check_reply(0x819803D0u, 0u, 0x03u, &data) == BM1746_TMP451_REPLY_OK && data == 0xD0u);
+    assert(bm1746_tmp451_check_reply(0x81981064u, 0u, 0x10u, &data) == BM1746_TMP451_REPLY_OK && data == 0x64u);
+    assert(bm1746_tmp451_check_reply(0x8198155Cu, 0u, 0x15u, &data) == BM1746_TMP451_REPLY_OK && data == 0x5Cu);
+    assert(bm1746_tmp451_check_reply(0x81980370u, 0u, 0x03u, &data) == BM1746_TMP451_REPLY_OK && data == 0x70u);
+
+    /* A reply to the previous request must be rejected when its echo differs. */
+    assert(bm1746_tmp451_check_reply(0x8198105Fu, 0u, 0x01u, &data) == BM1746_TMP451_REPLY_ECHO_MISMATCH);
+    assert(bm1746_tmp451_check_reply(0x8198155Au, 0u, 0x00u, &data) == BM1746_TMP451_REPLY_ECHO_MISMATCH);
+    assert(bm1746_tmp451_check_reply(0x819803D0u, 0u, 0x02u, &data) == BM1746_TMP451_REPLY_ECHO_MISMATCH);
+    assert(bm1746_tmp451_check_reply(0x81981060u, 0u, 0x15u, &data) == BM1746_TMP451_REPLY_ECHO_MISMATCH);
+
+    /* Stock stores a register 0x20 reply only when the extra byte is 0. */
+    assert(bm1746_tmp451_check_reply(0x8198105Fu, 1u, 0x10u, &data) == BM1746_TMP451_REPLY_EXTRA_NONZERO);
+    /* Valid bit clear (write-style word) and wrong address. */
+    assert(bm1746_tmp451_check_reply(0x8098105Fu, 0u, 0x10u, &data) == BM1746_TMP451_REPLY_NOT_VALID);
+    assert(bm1746_tmp451_check_reply(0x819A105Fu, 0u, 0x10u, &data) == BM1746_TMP451_REPLY_WRONG_ADDR);
+
+    /* High-byte values seen on the bench, decoded extended. */
+    expect_close("remote hi 0x51", bm1746_tmp451_convert(0x51, 0x5F, true), 17.3125f);
+    expect_close("remote hi 0xD1", bm1746_tmp451_convert(0xD1, 0x60, true), 145.3750f);
+    expect_close("local hi 0xD0", bm1746_tmp451_convert(0xD0, 0x5A, true), 144.3125f);
+    expect_close("local hi 0x60", bm1746_tmp451_convert(0x60, 0x5C, true), 32.3125f);
+    expect_close("local hi 0x90", bm1746_tmp451_convert(0x90, 0x5C, true), 80.3125f);
+}
+
+static void test_filter(void)
+{
+    bm1746_tmp451_filter_t f;
+    float out = 0.0f;
+    const int64_t step = 3000000LL; /* one channel sample about every 3 s */
+
+    /* Remote sequence from boot-44d2d5d.log. */
+    bm1746_tmp451_filter_reset(&f);
+    assert(!bm1746_tmp451_filter_sample(&f, 17.3125f, 0, &out));          /* first sample unconfirmed */
+    assert(bm1746_tmp451_filter_sample(&f, 17.3750f, step, &out));        /* agrees with previous */
+    expect_close("remote accepted", out, 17.3750f);
+    assert(!bm1746_tmp451_filter_sample(&f, 145.3750f, 2 * step, &out));  /* isolated jump */
+    assert(bm1746_tmp451_filter_sample(&f, 17.3750f, 3 * step, &out));    /* back near last accepted */
+    assert(!bm1746_tmp451_filter_sample(&f, 145.3750f, 4 * step, &out));
+    assert(bm1746_tmp451_filter_sample(&f, 17.3750f, 5 * step, &out));
+
+    /* Local sequence from boot-44d2d5d.log: erratic high bytes. */
+    bm1746_tmp451_filter_reset(&f);
+    const float local[] = {144.3125f, -47.6875f, -15.6875f, 160.3125f, 80.3125f, 16.3125f, 32.3125f, 0.3125f};
+    for (int i = 0; i < 8; i++) {
+        assert(!bm1746_tmp451_filter_sample(&f, local[i], (int64_t)i * step, &out));
+    }
+
+    /* A real sustained overheat is accepted on the second reading and stays accepted. */
+    bm1746_tmp451_filter_reset(&f);
+    assert(bm1746_tmp451_filter_sample(&f, 40.0f, 0, &out) == false);
+    assert(bm1746_tmp451_filter_sample(&f, 40.5f, step, &out));
+    assert(!bm1746_tmp451_filter_sample(&f, 82.0f, 2 * step, &out));
+    assert(bm1746_tmp451_filter_sample(&f, 83.0f, 3 * step, &out));
+    expect_close("sustained overheat", out, 83.0f);
+    assert(bm1746_tmp451_filter_sample(&f, 84.0f, 4 * step, &out));
+
+    /* Gradual warming under 10 C/s is accepted even when consecutive reads differ by more than 3 C. */
+    bm1746_tmp451_filter_reset(&f);
+    assert(!bm1746_tmp451_filter_sample(&f, 30.0f, 0, &out));
+    assert(bm1746_tmp451_filter_sample(&f, 30.0f, step, &out));
+    assert(bm1746_tmp451_filter_sample(&f, 45.0f, 3 * step, &out)); /* 15 C over 6 s = 2.5 C/s */
+    assert(!bm1746_tmp451_filter_sample(&f, 90.0f, 4 * step, &out)); /* 45 C in 3 s, and not confirmed */
+}
+
 int main(void)
 {
     uint8_t data = 0;
@@ -88,6 +160,9 @@ int main(void)
     assert(serial_uart_init_action(false) == SERIAL_UART_INSTALL);
     assert(serial_uart_init_action(true) == SERIAL_UART_REUSE_RESET_BAUD);
 
+    test_reply_words_from_boot_44d2d5d();
+    test_filter();
     printf("z1 temp policy and uart init tests passed\n");
     return 0;
 }
+
