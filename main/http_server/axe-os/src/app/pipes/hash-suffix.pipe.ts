@@ -4,6 +4,7 @@ export interface HashSuffixArgs {
   tickmark?: boolean;
   power?: number;
   hideUnit?: boolean;
+  zcash?: boolean;
 }
 
 @Pipe({
@@ -12,20 +13,23 @@ export interface HashSuffixArgs {
 export class HashSuffixPipe implements PipeTransform {
 
   public static readonly SUFFIXES = [' H/s', ' Kh/s', ' Mh/s', ' Gh/s', ' Th/s', ' Ph/s', ' Eh/s'];
+  public static readonly ZCASH_SUFFIXES = [' Sol/s', ' kSol/s', ' MSol/s', ' GSol/s'];
 
   private static _this = new HashSuffixPipe();
 
-  public static getPower(value: number): number {
+  public static getPower(value: number, zcash = false): number {
     if (value == null || value <= 0 || isNaN(value)) {
       return 0;
     }
-    const valueHs = value * 1_000_000_000;
-    const power = Math.floor(Math.log10(valueHs) / 3);
-    return Math.max(0, Math.min(power, HashSuffixPipe.SUFFIXES.length - 1));
+    const base = zcash ? value : value * 1_000_000_000;
+    const suffixes = zcash ? HashSuffixPipe.ZCASH_SUFFIXES : HashSuffixPipe.SUFFIXES;
+    const power = Math.floor(Math.log10(base) / 3);
+    return Math.max(0, Math.min(power, suffixes.length - 1));
   }
 
-  public static getSuffix(power: number): string {
-    return HashSuffixPipe.SUFFIXES[power]?.trim() || 'H/s';
+  public static getSuffix(power: number, zcash = false): string {
+    const suffixes = zcash ? HashSuffixPipe.ZCASH_SUFFIXES : HashSuffixPipe.SUFFIXES;
+    return suffixes[power]?.trim() || (zcash ? 'Sol/s' : 'H/s');
   }
 
   public static transform(value: number, args?: HashSuffixArgs): string {
@@ -33,13 +37,15 @@ export class HashSuffixPipe implements PipeTransform {
   }
 
   public transform(value: number, args?: HashSuffixArgs): string {
+    const zcash = !!args?.zcash;
+    const suffixes = zcash ? HashSuffixPipe.ZCASH_SUFFIXES : HashSuffixPipe.SUFFIXES;
 
     if (value == null || value <= 0 || isNaN(value)) {
-      return args?.hideUnit ? '0' : '0 H/s';
+      return args?.hideUnit ? '0' : (zcash ? '0 Sol/s' : '0 H/s');
     }
 
-    // Normalize GH/s to H/s
-    value = value * 1_000_000_000;
+    // Standard AxeOS reports GH/s; Zcash BM1746 reports Sol/s directly
+    value = zcash ? value : value * 1_000_000_000;
 
     let power = args?.power !== undefined
       ? args.power
@@ -48,12 +54,12 @@ export class HashSuffixPipe implements PipeTransform {
     if (power < 0) {
       power = 0;
     }
-    if (power >= HashSuffixPipe.SUFFIXES.length) {
-      power = HashSuffixPipe.SUFFIXES.length - 1;
+    if (power >= suffixes.length) {
+      power = suffixes.length - 1;
     }
 
     const scaledValue = value / Math.pow(1000, power);
-    const suffix = args?.hideUnit ? '' : HashSuffixPipe.SUFFIXES[power];
+    const suffix = args?.hideUnit ? '' : suffixes[power];
 
     if (args?.tickmark) {
       return scaledValue.toLocaleString(undefined, { useGrouping: false }) + suffix;
@@ -68,4 +74,3 @@ export class HashSuffixPipe implements PipeTransform {
     return scaledValue.toFixed(0) + suffix;
   }
 }
-

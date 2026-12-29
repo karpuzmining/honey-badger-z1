@@ -16,7 +16,7 @@
   @if (info.showNewBlock) {
     <div class="bg-green-100 dark:bg-green-950 border border-green-200 dark:border-green-800 text-green-800 dark:text-green-200 w-full mb-3 py-3 rounded-lg">
       <div class="flex justify-between items-center w-full px-3">
-        <span>Today is your lucky day! Your device has found {{ info.blockFound === 1 ? 'a block' : info.blockFound + ' blocks' }} 🎉</span>
+        <span>Today is your lucky day! Your device has found {{ info.blockFound === 1 ? 'a block' : info.blockFound + ' blocks' }}</span>
         <button type="button" class="cursor-pointer" style="line-height: 1;" (click)="dismissBlockFound()" appTooltip="Dismiss" tooltipPosition="left">
           <i class="pi pi-times"></i>
         </button>
@@ -35,7 +35,7 @@
             @if (!info.power_fault) {
               <div class="flex items-center justify-between gap-2 mb-4">
                 <span class="font-medium text-2xl whitespace-nowrap">
-                  {{info.hashRate | hashSuffix}}
+                  {{info.hashRate | hashSuffix: { zcash: info.ASICModel === 'BM1746' } }}
                 </span>
                 <table class="text-sm">
                   <thead>
@@ -46,7 +46,7 @@
                           tooltip="Hash error percentage as reported by the ASIC. A small amount of errors every few seconds is normal. Frequency changes, agressive overclocking, undervoltage or a bad power supply can significantly increase the error rate."
                         />
                       </th>
-                      @if (info.expectedHashrate) {
+                      @if (info.expectedHashrate && info.ASICModel !== 'BM1746') {
                         <th class="p-0 pl-3 text-secondary font-normal leading-none">
                           Expected
                         </th>
@@ -58,7 +58,7 @@
                       <td class="p-0 text-center leading-none">
                         {{info.errorPercentage | number: '1.2-2'}}%
                       </td>
-                      @if (info.expectedHashrate) {
+                      @if (info.expectedHashrate && info.ASICModel !== 'BM1746') {
                         <td class="p-0 pl-3 text-center leading-none whitespace-nowrap">
                           {{info.expectedHashrate | hashSuffix: { tickmark: true } }}
                         </td>
@@ -82,7 +82,7 @@
                   <tr>
                     @for (i of hashrateAverages; track i.key) {
                       <td class="p-0 text-center text-primary font-medium">
-                        {{ info[i.key] | hashSuffix }}
+                        {{ info[i.key] | hashSuffix: { zcash: info.ASICModel === 'BM1746' } }}
                       </td>
                     }
                   </tr>
@@ -106,7 +106,7 @@
             @if (!info.power_fault) {
               <div class="flex items-center justify-between gap-2 mb-4">
                 <span class="font-medium text-2xl whitespace-nowrap">
-                  {{efficiency | number: '1.2-2'}} J/Th
+                  @if (info.ASICModel === 'BM1746') { {{info.hashRate > 0 ? ((info.power / (info.hashRate / 1000)) | number: '1.2-2') + ' J/kSol' : '--'}} } @else { {{efficiency | number: '1.2-2'}} J/Th }
                 </span>
                 <table class="text-sm">
                   <thead>
@@ -298,9 +298,11 @@
               }
               <span>
                 @if (info.temp > 0) {
-                  {{info.temp}} °C
+                  {{info.temp | number: '1.1-1'}} &deg;C
+                } @else if (info.hardware_fault && info.hardware_fault.includes('VR temp')) {
+                  <span class="hb-warn-text">Unavailable (using VR temp)</span>
                 } @else {
-                  --
+                  <span class="hb-warn-text">Unavailable</span>
                 }
               </span>
             </h6>
