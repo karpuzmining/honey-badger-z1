@@ -89,6 +89,10 @@ typedef struct {
     bool first_job_sent;
 
     uint32_t invalid_solutions;
+    uint32_t below_target_solutions;
+    uint32_t unknown_job_solutions;
+    int64_t current_job_received_us;
+    bool current_job_dispatched;
 
     char * submit_buf;
     char * rx_buf;
@@ -228,6 +232,12 @@ static bool zcash_dispatch_current_job(zcash_session_t * s)
     s->dispatch_pending = false;
     s->dispatch_count++;
     s->last_dispatch_us = esp_timer_get_time();
+    if (!s->current_job_dispatched) {
+        s->current_job_dispatched = true;
+        ESP_LOGI(TAG, "Zcash pool job first dispatched (asic job id=%u, clean=%d, age=%lld ms)",
+                 (unsigned)asic_job_id, s->current_job.clean_jobs ? 1 : 0,
+                 (long long)((s->last_dispatch_us - s->current_job_received_us) / 1000));
+    }
     if (!s->first_job_sent) {
         s->first_job_sent = true;
         ESP_LOGI(TAG, "First Zcash job dispatched to BM1746 (asic job id=%u)", (unsigned)asic_job_id);
@@ -249,6 +259,7 @@ static void on_bm1746_solution(const bm1746_solution_t * sol, void * ctx)
 
     zcash_dispatched_job_t * slot = &s->job_ring[sol->job_id % ZCASH_JOB_RING_SIZE];
     if (!slot->valid || slot->asic_job_id != sol->job_id) {
+        s->unknown_job_solutions++;
         ESP_LOGD(TAG, "Dropping solution for stale/unknown job_id=%u", (unsigned)sol->job_id);
         return;
     }
@@ -276,6 +287,7 @@ static void on_bm1746_solution(const bm1746_solution_t * sol, void * ctx)
     zcash_hashrate_solution(s_hashrate, true, solution_difficulty, esp_timer_get_time());
     pthread_mutex_unlock(&s_hashrate_lock);
     if (!zcash_stratum_hash_meets_target(hash_be, slot->target_be)) {
+        s->below_target_solutions++;
         return;
     }
 
@@ -332,7 +344,7 @@ static void handle_stratum_json_line(zcash_session_t * s, const char * line)
                     s->has_target = true;
                     double difficulty = zcash_hashrate_target_difficulty(s->target_be);
                     POOL_set_difficulty(s->gs, s->pool_idx, difficulty);
-                    ESP_LOGI(TAG, "Updated Zcash pool target");
+                    ESP_LOGI(TAG, "Updated Zcash pool target (difficulty=%.3f)", difficulty);
                 } else {
                     ESP_LOGW(TAG, "Malformed mining.set_target parameter");
                 }
@@ -366,6 +378,8 @@ static void handle_stratum_json_line(zcash_session_t * s, const char * line)
                     }
                     s->current_job = parsed;
                     s->has_job = true;
+                    s->current_job_received_us = esp_timer_get_time();
+                    s->current_job_dispatched = false;
                     POOL_notify_work_received(s->gs, s->pool_idx);
                     /* Always dispatch the new job. If init owns the UART right
                      * now, remember it and dispatch as soon as it is released. */
@@ -520,6 +534,8 @@ static void run_zcash_pool_session(zcash_session_t * s, uint16_t pool_idx)
     s->nonce2_len = 0u;
     s->rx_len = 0u;
     zcash_clear_job_ring(s);
+    s->current_job_received_us = 0;
+    s->current_job_dispatched = false;
     pthread_mutex_lock(&s_hashrate_lock);
     zcash_hashrate_clear_pending(s_hashrate);
     pthread_mutex_unlock(&s_hashrate_lock);
@@ -666,6 +682,11 @@ static void run_zcash_pool_session(zcash_session_t * s, uint16_t pool_idx)
                      (unsigned long)st.incomplete_sets, (unsigned long)st.tag_mismatches,
                      (unsigned long)st.solutions_assembled, (unsigned long)dropped,
                      (unsigned long)s->dispatch_count);
+            ESP_LOGI(TAG, "Zcash result filter: below_target=%lu unknown_or_stale_job=%lu pool_difficulty=%.3f job_age=%lld ms",
+                     (unsigned long)s->below_target_solutions,
+                     (unsigned long)s->unknown_job_solutions,
+                     s->has_target ? zcash_hashrate_target_difficulty(s->target_be) : 0.0,
+                     (long long)(s->has_job ? (now_us - s->current_job_received_us) / 1000 : -1));
             s->last_parser_log_us = now_us;
         }
 
