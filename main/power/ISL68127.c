@@ -1,4 +1,5 @@
 #include "ISL68127.h"
+#include "ISL68127_decode.h"
 
 #include "esp_check.h"
 #include "esp_log.h"
@@ -14,7 +15,6 @@ static const char * TAG = "ISL68127";
 #define ISL68127_VOUT_COMMAND 0x21
 #define ISL68127_READ_VOUT 0x8B /* PMBus READ_VOUT (0x8D is READ_TEMPERATURE_1) */
 #define ISL68127_IC_DEVICE_ID 0xAD
-#define ISL68127_DEVICE_ID 0x49D22800u
 
 static i2c_master_dev_handle_t isl_dev_handle = NULL;
 static bool isl_ready = false;
@@ -45,14 +45,15 @@ esp_err_t ISL68127_init(void)
         ESP_RETURN_ON_ERROR(i2c_bitaxe_add_device(ISL68127_I2C_ADDR, &isl_dev_handle, TAG), TAG, "Failed to add ISL68127");
     }
 
-    uint8_t id_bytes[4] = {0};
+    uint8_t id_bytes[ISL68127_ID_BLOCK_LEN] = {0};
     ESP_RETURN_ON_ERROR(i2c_bitaxe_register_read(isl_dev_handle, ISL68127_IC_DEVICE_ID, id_bytes, sizeof(id_bytes)),
                         TAG, "Failed to read IC_DEVICE_ID");
 
-    uint32_t device_id = ((uint32_t)id_bytes[0]) |
-                         ((uint32_t)id_bytes[1] << 8) |
-                         ((uint32_t)id_bytes[2] << 16) |
-                         ((uint32_t)id_bytes[3] << 24);
+    uint32_t device_id = 0;
+    if (!isl68127_decode_id_block(id_bytes, sizeof(id_bytes), &device_id)) {
+        ESP_LOGE(TAG, "ISL68127 not found, invalid IC_DEVICE_ID block count=0x%02X", (unsigned)id_bytes[0]);
+        return ESP_ERR_NOT_FOUND;
+    }
     if (device_id != ISL68127_DEVICE_ID) {
         ESP_LOGE(TAG, "ISL68127 not found, IC_DEVICE_ID=0x%08lX", (unsigned long)device_id);
         return ESP_ERR_NOT_FOUND;
@@ -120,5 +121,5 @@ int16_t ISL68127_get_voltage_mv(void)
         return 0;
     }
 
-    return (int16_t)(raw[0] | (raw[1] << 8));
+    return isl68127_decode_vout(raw);
 }

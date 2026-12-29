@@ -76,6 +76,12 @@ jobs:
             -o /tmp/test_z1_stock_import tools/test_z1_stock_import.c main/z1_stock_import.c
           /tmp/test_z1_stock_import
 
+      - name: Test ISL68127 PMBus block and voltage decoding
+        run: |
+          gcc -std=c11 -Wall -Wextra -Werror -I main/power \
+            -o /tmp/test_isl68127_decode tools/test_isl68127_decode.c main/power/z1_power_seq.c
+          /tmp/test_isl68127_decode
+
       - name: esp-idf build
         uses: espressif/esp-idf-ci-action@v1
         with:
