@@ -19,6 +19,7 @@ SRCS
     "lv_font_portfolio-6x8.c"
     "logo.c"
     "images/generated/honey_badger_logo.c"
+    "images/generated/zcash_logo.c"
     "images/fonts/ui_font_DigitalNumbers16.c"
     "images/fonts/ui_font_DigitalNumbers28.c"
     "images/fonts/ui_font_OpenSansBold13.c"

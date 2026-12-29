@@ -37,6 +37,7 @@ typedef enum {
 #define SCR_CAROUSEL_START SCR_URLS
 
 extern const lv_img_dsc_t honey_badger_logo;
+extern const lv_img_dsc_t zcash_logo;
 extern const lv_img_dsc_t identify_text;
 extern const lv_font_t ui_font_DigitalNumbers16;
 extern const lv_font_t ui_font_DigitalNumbers28;
@@ -77,6 +78,7 @@ static lv_obj_t *urls_ip_addr_label;
 static lv_obj_t *urls_mining_url_label;
 
 static lv_obj_t *stats_hashrate_label;
+static lv_obj_t *stats_hashrate_bold_label;
 static lv_obj_t *stats_efficiency_label;
 static lv_obj_t *stats_difficulty_label;
 static lv_obj_t *stats_temp_label;
@@ -309,22 +311,35 @@ static lv_obj_t * create_scr_connection(const char * ssid, const char * ap_ssid)
     return scr;
 }
 
-static void create_honey_badger_badge(lv_obj_t * scr)
+static void create_honey_badger_badge(lv_obj_t * scr, int32_t x, int32_t y)
 {
-    lv_obj_t * frame = lv_obj_create(scr);
-    lv_obj_remove_style_all(frame);
-    lv_obj_set_pos(frame, 6, (lv_display_get_vertical_resolution(NULL) - 154) / 2);
-    lv_obj_set_size(frame, 133, 154);
-    lv_obj_set_style_bg_color(frame, lv_color_black(), LV_PART_MAIN);
-    lv_obj_set_style_bg_opa(frame, LV_OPA_COVER, LV_PART_MAIN);
-    lv_obj_set_style_border_width(frame, 2, LV_PART_MAIN);
-    lv_obj_set_style_border_color(frame, lv_color_hex(HB_DISPLAY_BLUE), LV_PART_MAIN);
-    lv_obj_set_style_border_opa(frame, LV_OPA_COVER, LV_PART_MAIN);
-    lv_obj_remove_flag(frame, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
-
-    lv_obj_t * img = lv_img_create(frame);
+    lv_obj_t * img = lv_img_create(scr);
     lv_img_set_src(img, &honey_badger_logo);
-    lv_obj_set_pos(img, 0, 0);
+    lv_obj_set_pos(img, x, y);
+    lv_obj_remove_flag(img, LV_OBJ_FLAG_SCROLLABLE);
+}
+
+static void create_honey_badger_header(lv_obj_t * scr)
+{
+    /* Enlarge the existing title font by 1.75x without adding another font. */
+    lv_obj_t * zec = lv_img_create(scr);
+    lv_img_set_src(zec, &zcash_logo);
+    lv_obj_set_pos(zec, 12, 7);
+
+    lv_obj_t * title = create_positioned_label(scr, 63, 14, 132, 16, &ui_font_OpenSansBold14,
+                                               "HONEY BADGER Z1", LV_TEXT_ALIGN_LEFT);
+    lv_obj_set_style_transform_pivot_x(title, 0, LV_PART_MAIN);
+    lv_obj_set_style_transform_pivot_y(title, 0, LV_PART_MAIN);
+    lv_obj_set_style_transform_scale_x(title, 448, LV_PART_MAIN);
+    lv_obj_set_style_transform_scale_y(title, 448, LV_PART_MAIN);
+
+    lv_obj_t * line = lv_obj_create(scr);
+    lv_obj_remove_style_all(line);
+    lv_obj_set_pos(line, 9, 51);
+    lv_obj_set_size(line, 302, 1);
+    lv_obj_set_style_bg_color(line, lv_color_hex(HB_DISPLAY_BLUE), LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(line, LV_OPA_COVER, LV_PART_MAIN);
+    lv_obj_remove_flag(line, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
 }
 
 static lv_obj_t * create_scr_honey_badger_logo(void) {
@@ -332,10 +347,8 @@ static lv_obj_t * create_scr_honey_badger_logo(void) {
     lv_obj_set_style_pad_all(scr, 0, LV_PART_MAIN);
     lv_obj_remove_flag(scr, LV_OBJ_FLAG_SCROLLABLE);
 
-    create_honey_badger_badge(scr);
-
-    create_positioned_label(scr, 146, (lv_display_get_vertical_resolution(NULL) - 16) / 2,
-                                              164, 16, &ui_font_OpenSansBold14, "HONEY BADGER Z1", LV_TEXT_ALIGN_CENTER);
+    create_honey_badger_header(scr);
+    create_honey_badger_badge(scr, (320 - 86) / 2, 60);
 
     return scr;
 }
@@ -365,21 +378,25 @@ static lv_obj_t * create_scr_stats() {
         lv_obj_set_style_border_opa(scr, LV_OPA_TRANSP, LV_PART_MAIN);
         lv_obj_remove_flag(scr, LV_OBJ_FLAG_SCROLLABLE);
 
-        create_honey_badger_badge(scr);
+        create_honey_badger_header(scr);
+        create_honey_badger_badge(scr, 12, 60);
 
-        create_positioned_label(scr, 146, 10, 164, 16, &ui_font_OpenSansBold14, "HONEY BADGER Z1", LV_TEXT_ALIGN_CENTER);
-        create_positioned_label(scr, 146, 36, 164, 16, &ui_font_OpenSansBold14, "HASHRATE", LV_TEXT_ALIGN_LEFT);
-        stats_hashrate_label = create_positioned_label(scr, 146, 52, 164, 36, &ui_font_DigitalNumbers28, "--", LV_TEXT_ALIGN_RIGHT);
-        create_positioned_label(scr, 146, 88, 164, 16, &ui_font_OpenSansBold14, "KSol/s", LV_TEXT_ALIGN_RIGHT);
+        create_positioned_label(scr, 116, 61, 194, 16, &ui_font_OpenSansBold14, "HASHRATE", LV_TEXT_ALIGN_LEFT);
+        create_positioned_label(scr, 260, 61, 50, 16, &ui_font_OpenSansBold14, "KSol/s", LV_TEXT_ALIGN_RIGHT);
+        stats_hashrate_label = create_positioned_label(scr, 116, 79, 192, 36, &ui_font_DigitalNumbers28, "--", LV_TEXT_ALIGN_CENTER);
+        lv_obj_set_style_text_color(stats_hashrate_label, lv_color_white(), LV_PART_MAIN);
+        /* Draw the same digits again 1 px to the right for a bolder number. */
+        stats_hashrate_bold_label = create_positioned_label(scr, 117, 79, 192, 36, &ui_font_DigitalNumbers28, "--", LV_TEXT_ALIGN_CENTER);
+        lv_obj_set_style_text_color(stats_hashrate_bold_label, lv_color_white(), LV_PART_MAIN);
 
-        create_positioned_label(scr, 145, 116, 66, 15, &ui_font_OpenSansBold13, "BEST DIFF", LV_TEXT_ALIGN_LEFT);
-        create_positioned_label(scr, 213, 116, 47, 15, &ui_font_OpenSansBold13, "ASIC", LV_TEXT_ALIGN_CENTER);
-        create_positioned_label(scr, 262, 116, 49, 15, &ui_font_OpenSansBold13, "VR", LV_TEXT_ALIGN_RIGHT);
+        create_positioned_label(scr, 116, 121, 68, 15, &ui_font_OpenSansBold13, "BEST DIFF", LV_TEXT_ALIGN_LEFT);
+        create_positioned_label(scr, 190, 121, 56, 15, &ui_font_OpenSansBold13, "ASIC", LV_TEXT_ALIGN_CENTER);
+        create_positioned_label(scr, 252, 121, 58, 15, &ui_font_OpenSansBold13, "VR", LV_TEXT_ALIGN_RIGHT);
 
-        stats_difficulty_label = create_positioned_label(scr, 145, 134, 66, 16, &ui_font_OpenSansBold14, "--", LV_TEXT_ALIGN_LEFT);
-        stats_temp_label = create_positioned_label(scr, 213, 134, 47, 16, &ui_font_OpenSansBold13, "--", LV_TEXT_ALIGN_CENTER);
+        stats_difficulty_label = create_positioned_label(scr, 116, 140, 68, 16, &ui_font_OpenSansBold14, "--", LV_TEXT_ALIGN_LEFT);
+        stats_temp_label = create_positioned_label(scr, 190, 140, 56, 16, &ui_font_OpenSansBold14, "--", LV_TEXT_ALIGN_CENTER);
         lv_obj_set_style_text_color(stats_temp_label, lv_color_hex(HB_DISPLAY_LIME), LV_PART_MAIN);
-        stats_vr_temp_label = create_positioned_label(scr, 262, 134, 49, 16, &ui_font_OpenSansBold13, "--", LV_TEXT_ALIGN_RIGHT);
+        stats_vr_temp_label = create_positioned_label(scr, 252, 140, 58, 16, &ui_font_OpenSansBold14, "--", LV_TEXT_ALIGN_RIGHT);
         lv_obj_set_style_text_color(stats_vr_temp_label, lv_color_hex(HB_DISPLAY_LIME), LV_PART_MAIN);
 
         return scr;
@@ -451,7 +468,7 @@ static void scr_create_overlay()
     lv_label_set_text(notification_label, "");
     lv_obj_set_style_text_color(notification_label, is_large_display() ? lv_color_hex(HB_DISPLAY_BLUE) : lv_color_white(), LV_PART_MAIN);
     if (is_large_display()) {
-        lv_obj_align(notification_label, LV_ALIGN_TOP_RIGHT, -8, 4);
+        lv_obj_align(notification_label, LV_ALIGN_TOP_RIGHT, -5, 18);
 
         /* The panel driver applies the (0, 35) gap to the whole framebuffer.
          * Draw the frame inside the logical 320x170 area, above every screen
@@ -524,6 +541,10 @@ static void update_stats_background_labels(SystemModule * module, PowerManagemen
         lv_label_set_text_fmt(stats_hashrate_label, "%.0f", module->current_hashrate);
     } else {
         lv_label_set_text_fmt(stats_hashrate_label, "%.1f", module->current_hashrate);
+    }
+
+    if (stats_hashrate_bold_label) {
+        lv_label_set_text(stats_hashrate_bold_label, lv_label_get_text(stats_hashrate_label));
     }
 
     if (module->best_session_diff_string[0] != '\0') {

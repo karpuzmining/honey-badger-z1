@@ -109,6 +109,7 @@ def write_c_file(
     with_alpha: bool,
 ) -> None:
     values: list[int] = []
+    alpha_plane: list[int] = []
     pixels = image.get_flattened_data() if hasattr(image, "get_flattened_data") else image.getdata()
     for pixel in pixels:
         if with_alpha:
@@ -119,7 +120,10 @@ def write_c_file(
 
         values.extend(rgb565_bytes(r, g, b, byte_order))
         if with_alpha:
-            values.append(a)
+            alpha_plane.append(a)
+
+    # LVGL 9 RGB565A8 stores the color plane followed by a separate alpha plane.
+    values.extend(alpha_plane)
 
     color_format = "LV_COLOR_FORMAT_RGB565A8" if with_alpha else "LV_COLOR_FORMAT_RGB565"
 
