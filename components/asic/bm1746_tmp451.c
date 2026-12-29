@@ -2,10 +2,14 @@
 
 #include <math.h>
 #include <stddef.h>
+#include <string.h>
 
 bm1746_tmp451_reply_status_t bm1746_tmp451_check_reply(uint32_t reply, uint8_t extra,
                                                       uint8_t tmp_reg, uint8_t * out_byte)
 {
+    if ((reply & BM1746_TMP451_BRIDGE_BUSY_BIT) != 0u) {
+        return BM1746_TMP451_REPLY_BUSY;
+    }
     if ((reply & 0x01000000u) == 0u) {
         return BM1746_TMP451_REPLY_NOT_VALID;
     }
@@ -28,6 +32,7 @@ const char * bm1746_tmp451_reply_status_str(bm1746_tmp451_reply_status_t status)
 {
     switch (status) {
     case BM1746_TMP451_REPLY_OK: return "ok";
+    case BM1746_TMP451_REPLY_BUSY: return "I2C bridge busy";
     case BM1746_TMP451_REPLY_NOT_VALID: return "valid bit clear";
     case BM1746_TMP451_REPLY_WRONG_ADDR: return "address not 76";
     case BM1746_TMP451_REPLY_ECHO_MISMATCH: return "echo mismatch";
@@ -58,33 +63,53 @@ void bm1746_tmp451_filter_reset(bm1746_tmp451_filter_t * f)
     if (f == NULL) {
         return;
     }
-    f->have_prev = false;
-    f->prev_c = 0.0f;
-    f->have_accepted = false;
-    f->accepted_c = 0.0f;
-    f->accepted_us = 0;
+    memset(f, 0, sizeof(*f));
 }
 
 bool bm1746_tmp451_filter_sample(bm1746_tmp451_filter_t * f, float sample_c, int64_t now_us,
                                  float * out_c)
 {
-    if (f == NULL) {
+    if (f == NULL || sample_c != sample_c) {
         return false;
     }
+    if (sample_c < BM1746_TMP451_MIN_PLAUSIBLE_C || sample_c > BM1746_TMP451_MAX_PLAUSIBLE_C) {
+        return false;
+    }
+
     bool accept = false;
-    if (f->have_prev && fabsf(sample_c - f->prev_c) <= BM1746_TMP451_AGREE_C) {
-        accept = true;
-    } else if (f->have_accepted) {
-        float dt_s = (float)(now_us - f->accepted_us) / 1000000.0f;
-        if (dt_s < 0.0f) {
-            dt_s = 0.0f;
+    if (!f->have_accepted) {
+        /* Bootstrap: require agreement within 3 C with another recent plausible sample. */
+        for (uint8_t i = 0; i < f->boot_count; i++) {
+            int64_t age = now_us - f->boot_us[i];
+            if (age >= 0 && age <= BM1746_TMP451_BOOT_WINDOW_US &&
+                fabsf(sample_c - f->boot_samples[i]) <= BM1746_TMP451_AGREE_C) {
+                accept = true;
+                break;
+            }
         }
-        if (fabsf(sample_c - f->accepted_c) < BM1746_TMP451_MAX_RATE_C_PER_S * dt_s) {
+        f->boot_samples[f->boot_next] = sample_c;
+        f->boot_us[f->boot_next] = now_us;
+        f->boot_next = (uint8_t)((f->boot_next + 1u) % BM1746_TMP451_BOOT_WINDOW_SIZE);
+        if (f->boot_count < BM1746_TMP451_BOOT_WINDOW_SIZE) {
+            f->boot_count++;
+        }
+    } else {
+        if (f->have_prev && fabsf(sample_c - f->prev_c) <= BM1746_TMP451_AGREE_C) {
             accept = true;
+        } else {
+            float dt_s = (float)(now_us - f->accepted_us) / 1000000.0f;
+            if (dt_s < 0.0f) {
+                dt_s = 0.0f;
+            }
+            if (fabsf(sample_c - f->accepted_c) < BM1746_TMP451_MAX_RATE_C_PER_S * dt_s) {
+                accept = true;
+            }
         }
     }
+
     f->have_prev = true;
     f->prev_c = sample_c;
+
     if (!accept) {
         return false;
     }

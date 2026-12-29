@@ -244,6 +244,7 @@ bool bm1746_decode_short_response(const uint8_t frame[BM1746_SHORT_RESP_LEN],
                | ((uint32_t)frame[6]);
     out->extra = frame[7];
     out->crc5 = frame[8] & 0x1Fu;
+    memcpy(out->raw, frame, BM1746_SHORT_RESP_LEN);
     return true;
 }
 

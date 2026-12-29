@@ -86,6 +86,7 @@ typedef struct {
     uint32_t value;
     uint8_t extra;
     uint8_t crc5;
+    uint8_t raw[BM1746_SHORT_RESP_LEN];
 } bm1746_short_resp_t;
 
 typedef struct {

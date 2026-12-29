@@ -336,7 +336,7 @@ uint8_t BM1746_init(GlobalState * GLOBAL_STATE)
 
     uint32_t i2c_init = bm1746_pack_i2c_misc_ctrl(BM1746_TMP451_I2C_ADDR, 9u, true, 4u);
     (void)bm1746_tx_write_reg(false, 0x00u, BM1746_REG_I2C_CTRL, i2c_init);
-    vTaskDelay(pdMS_TO_TICKS(5));
+    vTaskDelay(pdMS_TO_TICKS(50));
 
     (void)bm1746_tx_write_reg(true, 0x00u, BM1746_REG_HASH_COUNTING, 0u);
     vTaskDelay(pdMS_TO_TICKS(10));
@@ -386,14 +386,17 @@ static volatile bool s_tmp451_remote_open = false;
 
 #define BM1746_TMP451_STALE_US 10000000LL
 #define BM1746_TMP451_INFO_READS 20u
-#define BM1746_TMP451_READ_ATTEMPTS 3u
-#define BM1746_TMP451_REPLY_WAIT_MS 100u
+#define BM1746_TMP451_SETTLE_MS     50u
+#define BM1746_TMP451_BUSY_RETRY_MS 35u
+#define BM1746_TMP451_READ_ATTEMPTS 6u
+#define BM1746_TMP451_REPLY_WAIT_MS 80u
 
 /* Synchronous TMP451 transaction state (stock readreg 0x4207a418). */
 static bool s_tmp451_sync_active = false;
 static bool s_tmp451_sync_waiting = false;
 static uint8_t s_tmp451_sync_reg = 0xFFu;
 static bool s_tmp451_sync_got = false;
+static bool s_tmp451_sync_busy = false;
 #ifdef CONFIG_HONEY_BADGER_Z1_ENABLE_MINING
 static bm1746_solution_cb_t s_runtime_solution_cb = NULL;
 static void * s_runtime_solution_ctx = NULL;
@@ -491,31 +494,52 @@ static void tmp451_handle_data(uint8_t pending, uint32_t reply, uint8_t data)
     }
 }
 
+static void format_raw_short_frame(const uint8_t raw[BM1746_SHORT_RESP_LEN], char out[3 * BM1746_SHORT_RESP_LEN])
+{
+    for (size_t i = 0; i < BM1746_SHORT_RESP_LEN; i++) {
+        snprintf(out + (i * 3u), 4u, (i + 1u < BM1746_SHORT_RESP_LEN) ? "%02X " : "%02X", raw[i]);
+    }
+}
+
 static void on_runtime_short_resp(const bm1746_short_resp_t * resp, void * ctx)
 {
     (void)ctx;
     if (resp == NULL || resp->reg != BM1746_REG_I2C_CTRL) {
         return;
     }
+    char raw_hex[3 * BM1746_SHORT_RESP_LEN];
+    format_raw_short_frame(resp->raw, raw_hex);
     if (!s_tmp451_sync_active || !s_tmp451_sync_waiting) {
         /* Stock clears its reply flag right before sending the register read,
          * so a reply that arrives outside the wait window is stale. */
-        ESP_LOGI(TAG, "TMP451 stale reply 0x%08lX reg=0x%02X echo=0x%02X data=0x%02X extra=0x%02X dropped",
-                 (unsigned long)resp->value, resp->reg, (unsigned)((resp->value >> 8) & 0xFFu),
+        ESP_LOGI(TAG, "TMP451 stale reply 0x%08lX raw=[%s] echo=0x%02X data=0x%02X extra=0x%02X dropped",
+                 (unsigned long)resp->value, raw_hex, (unsigned)((resp->value >> 8) & 0xFFu),
                  (unsigned)(resp->value & 0xFFu), resp->extra);
         return;
     }
     uint8_t data = 0;
     bm1746_tmp451_reply_status_t st = bm1746_tmp451_check_reply(resp->value, resp->extra, s_tmp451_sync_reg, &data);
+    if (st == BM1746_TMP451_REPLY_BUSY) {
+        s_tmp451_sync_busy = true;
+        if (tmp451_log_info()) {
+            ESP_LOGI(TAG, "TMP451 reg 0x%02X bridge busy reply 0x%08lX raw=[%s]; will retry read",
+                     s_tmp451_sync_reg, (unsigned long)resp->value, raw_hex);
+        }
+        return;
+    }
     if (st != BM1746_TMP451_REPLY_OK) {
-        ESP_LOGI(TAG, "TMP451 reply 0x%08lX extra=0x%02X rejected for reg 0x%02X: %s (echo=0x%02X addr=%u)",
-                 (unsigned long)resp->value, resp->extra, s_tmp451_sync_reg,
+        ESP_LOGI(TAG, "TMP451 reply 0x%08lX raw=[%s] extra=0x%02X rejected for reg 0x%02X: %s (echo=0x%02X addr=%u)",
+                 (unsigned long)resp->value, raw_hex, resp->extra, s_tmp451_sync_reg,
                  bm1746_tmp451_reply_status_str(st), (unsigned)((resp->value >> 8) & 0xFFu),
                  (unsigned)((resp->value >> 17) & 0x7Fu));
         return;
     }
     if (!s_tmp451_sync_got) {
         s_tmp451_sync_got = true;
+        if (tmp451_log_info()) {
+            ESP_LOGI(TAG, "TMP451 reg 0x%02X raw=[%s] reply=0x%08lX data=0x%02X",
+                     s_tmp451_sync_reg, raw_hex, (unsigned long)resp->value, data);
+        }
         tmp451_handle_data(s_tmp451_sync_reg, resp->value, data);
     }
 }
@@ -551,7 +575,7 @@ static bool tmp451_wait_reply(uint16_t timeout_ms)
 {
     uint8_t rx_buf[256];
     int64_t deadline = esp_timer_get_time() + (int64_t)timeout_ms * 1000;
-    while (!s_tmp451_sync_got) {
+    while (!s_tmp451_sync_got && !s_tmp451_sync_busy) {
         int64_t left_us = deadline - esp_timer_get_time();
         if (left_us <= 0) {
             break;
@@ -627,12 +651,13 @@ bool BM1746_request_tmp451_read(uint8_t tmp_reg)
     uint32_t req = bm1746_pack_i2c_misc_ctrl(BM1746_TMP451_I2C_ADDR, tmp_reg, false, 0u);
     bool ok = false;
     if (bm1746_tx_write_reg(false, 0x00u, BM1746_REG_I2C_CTRL, req)) {
-        vTaskDelay(pdMS_TO_TICKS(20));
+        vTaskDelay(pdMS_TO_TICKS(BM1746_TMP451_SETTLE_MS));
         for (uint32_t attempt = 0; attempt < BM1746_TMP451_READ_ATTEMPTS && !ok; attempt++) {
             /* Stock clears the reply flag after the settle delay, before the read. */
             s_tmp451_sync_waiting = false;
             tmp451_drain_rx();
             s_tmp451_sync_got = false;
+            s_tmp451_sync_busy = false;
             s_tmp451_sync_waiting = true;
             if (!bm1746_tx_read_reg(false, 0x00u, BM1746_REG_I2C_CTRL)) {
                 s_tmp451_sync_waiting = false;
@@ -641,9 +666,17 @@ bool BM1746_request_tmp451_read(uint8_t tmp_reg)
             ok = tmp451_wait_reply(BM1746_TMP451_REPLY_WAIT_MS);
             s_tmp451_sync_waiting = false;
             if (!ok) {
-                ESP_LOGI(TAG, "TMP451 read of reg 0x%02X attempt %lu got no matching reply",
-                         tmp_reg, (unsigned long)(attempt + 1u));
+                if (s_tmp451_sync_busy) {
+                    vTaskDelay(pdMS_TO_TICKS(BM1746_TMP451_BUSY_RETRY_MS));
+                } else {
+                    ESP_LOGI(TAG, "TMP451 read of reg 0x%02X attempt %lu got no matching reply",
+                             tmp_reg, (unsigned long)(attempt + 1u));
+                }
             }
+        }
+        if (!ok && s_tmp451_sync_busy) {
+            ESP_LOGW(TAG, "TMP451 read of reg 0x%02X stayed busy after %u attempts",
+                     tmp_reg, (unsigned)BM1746_TMP451_READ_ATTEMPTS);
         }
     }
     s_tmp451_sync_active = false;

@@ -1,3 +1,4 @@
+#include <string.h>
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -155,6 +156,7 @@ void POWER_MANAGEMENT_task(void * pvParameters)
     z1_temp_policy_t z1_policy;
     bool z1_policy_running = false;
     bool z1_asic_was_initialized = false;
+    bool z1_vr_fallback_logged = false;
 
     while (1) {
         if (GLOBAL_STATE->SELF_TEST_MODULE.is_finished) {
@@ -216,15 +218,41 @@ void POWER_MANAGEMENT_task(void * pvParameters)
             if (GLOBAL_STATE->ASIC_initalized && !z1_asic_was_initialized) {
                 z1_temp_policy_reset(&z1_policy, now_ms);
                 z1_policy_running = true;
+                z1_vr_fallback_logged = false;
             }
             z1_asic_was_initialized = GLOBAL_STATE->ASIC_initalized;
             if (GLOBAL_STATE->ASIC_initalized && z1_policy_running && !GLOBAL_STATE->SELF_TEST_MODULE.is_active) {
+                uint16_t cur_mv = nvs_config_get_u16(NVS_CONFIG_ASIC_VOLTAGE);
+                float cur_mhz = nvs_config_get_float(NVS_CONFIG_ASIC_FREQUENCY);
                 z1_action = z1_temp_policy_update(&z1_policy, now_ms,
                                                   power_management->chip_temp_avg,
-                                                  power_management->vr_temp);
+                                                  power_management->vr_temp,
+                                                  cur_mv, cur_mhz);
+            }
+            if (z1_action == Z1_TEMP_ACTION_VR_FALLBACK) {
+                if (!z1_vr_fallback_logged) {
+                    ESP_LOGW(TAG, "ASIC temp unavailable, using VR temp (VR=%.1fC, limit=%.0fC)",
+                             power_management->vr_temp, Z1_TEMP_VR_FALLBACK_OVERHEAT_C);
+                    z1_vr_fallback_logged = true;
+                }
+                sys_module->asic_status = "ASIC temp N/A, using VR";
+                snprintf(sys_module->hardware_fault_msg, sizeof(sys_module->hardware_fault_msg),
+                         "ASIC temp unavailable, using VR temp");
+            } else if (z1_action == Z1_TEMP_ACTION_NONE && z1_vr_fallback_logged &&
+                       z1_temp_is_valid(power_management->chip_temp_avg)) {
+                ESP_LOGI(TAG, "ASIC temperature recovered (%.1fC), leaving VR temp fallback",
+                         power_management->chip_temp_avg);
+                z1_vr_fallback_logged = false;
+                if (sys_module->asic_status != NULL &&
+                    strcmp(sys_module->asic_status, "ASIC temp N/A, using VR") == 0) {
+                    sys_module->asic_status = NULL;
+                }
+                if (!sys_module->hardware_fault) {
+                    sys_module->hardware_fault_msg[0] = '\0';
+                }
             }
             if (z1_action == Z1_TEMP_ACTION_SENSOR_FAILSAFE) {
-                ESP_LOGE(TAG, "ASIC temperature unknown for %u ms after startup grace, stopping",
+                ESP_LOGE(TAG, "ASIC temperature unknown for %u ms after startup grace (VR fallback ineligible), stopping",
                          (unsigned)Z1_TEMP_UNKNOWN_FAILSAFE_MS);
                 sys_module->asic_status = "Temp sensor fault";
                 sys_module->hardware_fault = true;
@@ -240,13 +268,12 @@ void POWER_MANAGEMENT_task(void * pvParameters)
             power_management->chip_temp_avg > THROTTLE_TEMP
             || (!z1_board && power_management->chip_temp2_avg > THROTTLE_TEMP);
         if (z1_board) {
-            asic_overheat = (z1_action == Z1_TEMP_ACTION_OVERHEAT) &&
-                            z1_temp_is_valid(power_management->chip_temp_avg);
-            if (z1_action == Z1_TEMP_ACTION_OVERHEAT &&
-                z1_temp_is_valid(power_management->vr_temp) &&
-                power_management->vr_temp > Z1_TEMP_VR_OVERHEAT_C) {
-                asic_overheat = true;
-            }
+            bool real_asic_hot = z1_temp_is_valid(power_management->chip_temp_avg) &&
+                                 power_management->chip_temp_avg > Z1_TEMP_ASIC_OVERHEAT_C;
+            float vr_limit = z1_vr_fallback_logged ? Z1_TEMP_VR_FALLBACK_OVERHEAT_C : Z1_TEMP_VR_OVERHEAT_C;
+            bool real_vr_hot = z1_temp_is_valid(power_management->vr_temp) &&
+                               power_management->vr_temp > vr_limit;
+            asic_overheat = (z1_action == Z1_TEMP_ACTION_OVERHEAT) && (real_asic_hot || real_vr_hot);
         }
 
         if ((power_management->vr_temp > TPS546_THROTTLE_TEMP || asic_overheat) && (power_management->frequency_value > 50 || power_management->voltage > 1000)) {

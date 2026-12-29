@@ -127,6 +127,11 @@ void FAN_CONTROLLER_task(void * pvParameters)
                 }
             } else { // Manual fan speed
                 uint16_t fan_perc_target = nvs_config_get_u16(NVS_CONFIG_MANUAL_FAN_SPEED);
+                if (GLOBAL_STATE->DEVICE_CONFIG.family.id == Z1MINI &&
+                    power_management->chip_temp_avg <= 0 &&
+                    fan_perc_target < 70u) {
+                    fan_perc_target = 70u;
+                }
                 update_fan_speed(GLOBAL_STATE, (float)fan_perc_target, "Manual");
             }
         }

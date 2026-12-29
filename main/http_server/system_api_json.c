@@ -123,7 +123,7 @@ static void system_api_add_telemetry(yyjson_mut_doc *doc, yyjson_mut_val *root, 
             yyjson_mut_obj_add_strcpy(doc, root, "power_fault", fault);
         }
     }
-    if (g->SYSTEM_MODULE.hardware_fault) {
+    if (g->SYSTEM_MODULE.hardware_fault || g->SYSTEM_MODULE.hardware_fault_msg[0] != '\0') {
         yyjson_mut_obj_add_strcpy(doc, root, "hardware_fault", g->SYSTEM_MODULE.hardware_fault_msg);
     }
     if (g->SYSTEM_MODULE.mining_fault) {
