@@ -1019,6 +1019,9 @@ export class HomeComponent implements OnInit, OnDestroy {
         processed.coreVoltageActual = processed.coreVoltageActual / 1000;
         processed.coreVoltage = processed.coreVoltage / 1000;
         if (processed.ASICModel === 'BM1746') {
+          const frequency = processed.frequency;
+          processed.expectedHashrate = Number.isFinite(frequency) && frequency > 0
+            ? 55600 * frequency / 850 : 0;
           if (!processed.nominalVoltage || processed.nominalVoltage <= 0) {
             processed.nominalVoltage = 12;
           }
@@ -1391,11 +1394,20 @@ export class HomeComponent implements OnInit, OnDestroy {
 
   private calculateEfficiency(info: ISystemInfo, key: 'hashRate' | 'hashRate_1m' | 'expectedHashrate'): number {
     const hashrate = info[key];
+    let power = info.power;
+    if (info.ASICModel === 'BM1746') {
+      // Frontend telemetry converts core voltage to V and output current to A.
+      if (!Number.isFinite(power) || power <= 0) {
+        power = info.coreVoltageActual * info.current;
+      }
+      if (!Number.isFinite(power) || power <= 0) return 0;
+    }
     if (info.power_fault || !Number.isFinite(hashrate) || hashrate <= 0 ||
-        !Number.isFinite(info.power) || (info.ASICModel === 'BM1746' && info.z1Ramping)) {
+        !Number.isFinite(power) ||
+        (info.ASICModel === 'BM1746' && info.z1Ramping)) {
       return 0;
     }
-    return info.power / (hashrate / 1_000);
+    return power / (hashrate / 1_000);
   }
 
   public getNetworkDifficultyPercentage(info: ISystemInfo): string {

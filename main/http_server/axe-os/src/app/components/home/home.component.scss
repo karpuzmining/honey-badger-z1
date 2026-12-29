@@ -215,3 +215,47 @@ app-chart {
         font-size: 0.62rem;
     }
 }
+
+.zcash-main-hashrate {
+    display: inline-flex;
+    align-items: baseline;
+    justify-content: flex-end;
+    flex: 0 1 auto;
+    min-width: 0;
+    gap: 0.2em;
+    font-family: 'Honey Badger Hashrate', sans-serif !important;
+    font-size: 36px !important;
+    font-weight: 700 !important;
+    font-style: italic !important;
+    font-synthesis: none;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: 0;
+    line-height: 1.1;
+    white-space: nowrap;
+    transform: none;
+}
+
+.zcash-main-hashrate-number {
+    display: inline-block;
+    width: 2.85em;
+    flex: none;
+    text-align: right;
+    padding-right: 0.04em;
+    box-sizing: content-box;
+}
+
+.zcash-main-hashrate-unit {
+    flex: none;
+    font-size: 16px;
+}
+
+.zcash-hashrate-content {
+    .zcash-hashrate-heading {
+        margin-bottom: 0.5rem;
+        flex-wrap: wrap;
+    }
+
+    .zcash-hashrate-row {
+        margin-bottom: 0.5rem;
+    }
+}

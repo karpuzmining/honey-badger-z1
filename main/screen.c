@@ -9,6 +9,7 @@
 #include "global_state.h"
 #include "screen.h"
 #include "hb_exact_display.h"
+#include "zcash_hashrate.h"
 #include "nvs_config.h"
 #include "display.h"
 #include "connect.h"
@@ -663,8 +664,12 @@ static void screen_update_cb(lv_timer_t * timer)
     }
 
     if (current_power != power_management->power || current_hashrate != module->current_hashrate) {
-        if (power_management->power > 0 && module->current_hashrate > 0) {
-            float efficiency = power_management->power / (module->current_hashrate / 1000.0);
+        float efficiency = power_management->power / (module->current_hashrate / 1000.0);
+        if (GLOBAL_STATE->DEVICE_CONFIG.family.id == Z1MINI) {
+            efficiency = (float)zcash_efficiency_j_per_ksol(power_management->power,
+                power_management->core_voltage, power_management->current, module->current_hashrate);
+        }
+        if (efficiency > 0 && module->current_hashrate > 0) {
             if (GLOBAL_STATE->DEVICE_CONFIG.family.id == Z1MINI) {
                 lv_label_set_text_fmt(stats_efficiency_label, "J/kSol: %.2f", (double)efficiency);
             } else {

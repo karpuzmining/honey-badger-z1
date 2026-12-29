@@ -516,19 +516,25 @@ components:
           description: Real-time ASIC frequency in MHz
         hashRate:
           type: number
-          description: Current hashrate in Gh/s (Z1 Mini BM1746 reports Sol/s)
+          description: Current hashrate in Gh/s (Z1 Mini BM1746 reports the 10-minute chip-output average in Sol/s)
+        hashRatePool:
+          type: number
+          description: Z1 Mini pool-credited average over 10 minutes, in Sol/s
         hashRate_1m:
           type: number
-          description: Accepted-share average over 1 minute for Z1 Mini, in Sol/s
+          description: Verified ASIC-solution average over 1 minute for Z1 Mini, in Sol/s
         hashRate_10m:
           type: number
-          description: Accepted-share average over 10 minutes for Z1 Mini, in Sol/s
+          description: Verified ASIC-solution average over 10 minutes for Z1 Mini, in Sol/s
         hashRate_1h:
           type: number
-          description: Accepted-share average over 1 hour for Z1 Mini, in Sol/s
+          description: Verified ASIC-solution average over 1 hour for Z1 Mini, in Sol/s
         expectedHashrate:
           type: number
-          description: Expected hashrate at current voltage/frequency settings, in Gh/s
+          description: Expected hashrate at current settings, in Gh/s (Z1 Mini BM1746 reports Sol/s, scaled from 55.6 kSol/s at 850 MHz)
+        efficiencyJPerKSol:
+          type: number
+          description: Z1 Mini efficiency from measured regulator power and chip-output hashrate, in J/kSol
         errorPercentage:
           type: number
           description: Hash error percentage

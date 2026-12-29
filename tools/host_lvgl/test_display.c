@@ -181,6 +181,44 @@ int main(int argc, char ** argv)
                (int)a.x1, (int)a.y1, (int)a.x2, (int)a.y2);
     }
 
+    const float preview_values[] = {0.0f, 9.87f, 38.21f, 55.56f, 123.4f};
+    const char * preview_text[] = {"0.00", "9.87", "38.21", "55.56", "123.4"};
+    for (unsigned i = 0; i < sizeof(preview_values) / sizeof(preview_values[0]); i++) {
+        v.hashrate = preview_values[i];
+        hb_exact_update(&v);
+        char name[32];
+        snprintf(name, sizeof(name), "hashrate-%u", i);
+        save(dir, name, main_scr);
+        assert(strcmp(lv_label_get_text(labels[HASH]), preview_text[i]) == 0);
+        assert(lv_obj_get_style_text_font(labels[HASH], LV_PART_MAIN) == &hb_exact_hashrate);
+        assert(lv_obj_get_style_text_letter_space(labels[HASH], LV_PART_MAIN) == 0);
+        assert(lv_obj_get_style_text_align(labels[HASH], LV_PART_MAIN) == LV_TEXT_ALIGN_RIGHT);
+        assert(lv_obj_get_x(labels[HASH]) == layout[HASH].x);
+        assert(lv_obj_get_width(labels[HASH]) == layout[HASH].width);
+        printf("preview %s: font line height %d, width %d\n", preview_text[i],
+               (int)hb_exact_hashrate.line_height, text_width(&hb_exact_hashrate, preview_text[i], 0));
+    }
+    /* Every combination of equal digits must fit at the same font size. */
+    for (int digit = 0; digit <= 9; digit++) {
+        for (int upper = 0; upper <= 1; upper++) {
+            float value = (float)(digit * 11 + digit * 0.11);
+            if (upper) value = (float)(100 * digit + 10 * digit + digit + digit * 0.1);
+            if (upper && digit == 0) value = 100.0f;
+            v.hashrate = value;
+            hb_exact_update(&v);
+            assert(lv_obj_get_style_text_font(labels[HASH], LV_PART_MAIN) == &hb_exact_hashrate);
+            assert(lv_obj_get_style_text_letter_space(labels[HASH], LV_PART_MAIN) == 0);
+            int w = text_width(&hb_exact_hashrate, lv_label_get_text(labels[HASH]), 0);
+            assert(w <= layout[HASH].width);
+        }
+    }
+    v.hashrate = 99.99f; hb_exact_update(&v);
+    assert(strcmp(lv_label_get_text(labels[HASH]), "99.99") == 0);
+    v.hashrate = 99.999f; hb_exact_update(&v);
+    assert(strcmp(lv_label_get_text(labels[HASH]), "100.0") == 0);
+    v.hashrate = 51.77f;
+    hb_exact_update(&v);
+
     lv_obj_t * splash = hb_exact_create_splash();
     save(dir, "splash", splash);
 

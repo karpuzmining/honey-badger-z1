@@ -18,6 +18,7 @@
 #include "power.h"
 #include "asic.h"
 #include "asic_common.h"
+#include "zcash_hashrate.h"
 #include "utils.h"
 #include "asic_init.h"
 #include "asic_reset.h"
@@ -120,6 +121,9 @@ static uint8_t mining_start(GlobalState * GLOBAL_STATE)
 
 static float expected_hashrate(GlobalState * GLOBAL_STATE)
 {
+    if (GLOBAL_STATE->DEVICE_CONFIG.family.id == Z1MINI) {
+        return (float)zcash_expected_hashrate(GLOBAL_STATE->POWER_MANAGEMENT_MODULE.frequency_value);
+    }
     return GLOBAL_STATE->POWER_MANAGEMENT_MODULE.frequency_value * GLOBAL_STATE->DEVICE_CONFIG.family.asic.small_core_count * GLOBAL_STATE->DEVICE_CONFIG.family.asic_count / 1000.0;
 }
 
@@ -134,6 +138,9 @@ float POWER_MANAGEMENT_get_nominal_hashrate(const GlobalState * GLOBAL_STATE)
         freq = (float)GLOBAL_STATE->DEVICE_CONFIG.family.asic.default_frequency_mhz;
     }
 
+    if (GLOBAL_STATE->DEVICE_CONFIG.family.id == Z1MINI) {
+        return (float)zcash_expected_hashrate(freq);
+    }
     return (freq * (float)GLOBAL_STATE->DEVICE_CONFIG.family.asic.small_core_count * (float)GLOBAL_STATE->DEVICE_CONFIG.family.asic_count) / 1000.0f;
 }
 
@@ -146,8 +153,13 @@ void POWER_MANAGEMENT_init_frequency(GlobalState * GLOBAL_STATE)
     GLOBAL_STATE->POWER_MANAGEMENT_MODULE.expected_hashrate = expected_hashrate(GLOBAL_STATE);
     
     char expected_hashrate_str[16] = {0};
-    suffixString(GLOBAL_STATE->POWER_MANAGEMENT_MODULE.expected_hashrate * 1e6, expected_hashrate_str, sizeof(expected_hashrate_str), 0);
-    ESP_LOGI(TAG, "ASIC Frequency: %g MHz, Expected hashrate: %sH/s", frequency, expected_hashrate_str);
+    if (GLOBAL_STATE->DEVICE_CONFIG.family.id == Z1MINI) {
+        ESP_LOGI(TAG, "ASIC Frequency: %g MHz, Expected hashrate: %.3f kSol/s",
+                 frequency, (double)GLOBAL_STATE->POWER_MANAGEMENT_MODULE.expected_hashrate / 1000.0);
+    } else {
+        suffixString(GLOBAL_STATE->POWER_MANAGEMENT_MODULE.expected_hashrate * 1e6, expected_hashrate_str, sizeof(expected_hashrate_str), 0);
+        ESP_LOGI(TAG, "ASIC Frequency: %g MHz, Expected hashrate: %sH/s", frequency, expected_hashrate_str);
+    }
 }
 
 void POWER_MANAGEMENT_task(void * pvParameters)
@@ -532,7 +544,10 @@ void POWER_MANAGEMENT_task(void * pvParameters)
                     }
                     if (z1_ramp.work_enabled && z1_refresh_pending && failure == NULL) {
                         z1_refresh_pending = false;
-                        uint8_t difficulty_power = calculate_effective_asic_difficulty(power_management->expected_hashrate);
+                        /* Preserve the existing generic difficulty selection for BM1746 initialization. */
+                        uint8_t difficulty_power = calculate_effective_asic_difficulty(
+                            power_management->frequency_value * GLOBAL_STATE->DEVICE_CONFIG.family.asic.small_core_count *
+                            GLOBAL_STATE->DEVICE_CONFIG.family.asic_count / 1000.0);
                         ASIC_set_difficulty(GLOBAL_STATE, difficulty_power);
                         if (GLOBAL_STATE->create_jobs_task_handle != NULL) {
                             xTaskNotify(GLOBAL_STATE->create_jobs_task_handle, CREATE_JOBS_NOTIFY_REFRESH, eSetValueWithOverwrite);

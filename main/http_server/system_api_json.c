@@ -76,6 +76,16 @@ static void system_api_add_telemetry(yyjson_mut_doc *doc, yyjson_mut_val *root, 
     if (g->DEVICE_CONFIG.family.id == Z1MINI) {
         zcash_hashrate_values_t v;
         zcash_hashrate_get_values(&v);
+        bool pool_active = g->ASIC_initalized && BM1746_work_enabled() &&
+                           g->SYSTEM_MODULE.is_connected && !g->SYSTEM_MODULE.mining_paused;
+        yyjson_mut_obj_add_double(doc, root, "hashRatePool", pool_active ? v.pool : 0.0);
+        double efficiency = 0.0;
+        if (pool_active && !g->SYSTEM_MODULE.power_fault) {
+            efficiency = zcash_efficiency_j_per_ksol(g->POWER_MANAGEMENT_MODULE.power,
+                g->POWER_MANAGEMENT_MODULE.core_voltage, g->POWER_MANAGEMENT_MODULE.current,
+                g->SYSTEM_MODULE.current_hashrate);
+        }
+        yyjson_mut_obj_add_double(doc, root, "efficiencyJPerKSol", efficiency);
         double all_time = fmax((double)g->SYSTEM_MODULE.best_nonce_diff, v.best_difficulty);
         yyjson_mut_obj_add_double(doc, root, "bestDiff", all_time);
         yyjson_mut_obj_add_double(doc, root, "bestSessionDiff", v.best_difficulty);
@@ -115,7 +125,7 @@ static void system_api_add_telemetry(yyjson_mut_doc *doc, yyjson_mut_val *root, 
     if (g->DEVICE_CONFIG.family.id == Z1MINI) {
         zcash_hashrate_values_t v;
         zcash_hashrate_get_values(&v);
-        /* Estimated solutions from accepted shares since boot. */
+        /* Estimated solutions from verified ASIC results since boot. */
         yyjson_mut_obj_add_double(doc, root, "totalHashes", v.total_solutions);
         yyjson_mut_obj_add_double(doc, root, "totalLog2Work",
                                   v.total_solutions > 0.0 ? log2(v.total_solutions) : 0.0);

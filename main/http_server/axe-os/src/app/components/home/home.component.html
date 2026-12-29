@@ -29,14 +29,33 @@
     <div class="grid-stack-item" gs-id="hashrate">
       <div class="grid-stack-item-content">
         <div class="card">
-          <div class="flex flex-col justify-between">
-            <span class="block text-lg font-medium mb-4">Hashrate</span>
+          <div class="flex flex-col justify-between" [class.zcash-hashrate-content]="info.ASICModel === 'BM1746'">
+            @if (info.ASICModel === 'BM1746') {
+              <div class="flex items-center justify-between gap-2 mb-4 zcash-hashrate-heading">
+                <span class="block text-lg font-medium">Hashrate</span>
+                @if (info.expectedHashrate > 0) {
+                  <span class="text-xs text-secondary whitespace-nowrap">Expected: {{ info.expectedHashrate | hashSuffix: { zcash: true, fixed: true } }}</span>
+                }
+              </div>
+            } @else {
+              <span class="block text-lg font-medium mb-4">Hashrate</span>
+            }
 
             @if (!info.power_fault) {
-              <div class="flex items-center justify-between gap-2 mb-4">
-                <span class="font-medium text-2xl whitespace-nowrap">
-                  @if (info.z1Ramping && info.ASICModel === 'BM1746') { Starting... } @else { {{info.hashRate | hashSuffix: { zcash: info.ASICModel === 'BM1746' } }} }
-                </span>
+              <div class="flex items-center justify-between gap-2 mb-4 zcash-hashrate-row">
+                @if (info.ASICModel === 'BM1746') {
+                  @if (info.z1Ramping) {
+                    <span class="zcash-main-hashrate">Starting...</span>
+                  } @else {
+                    <span class="zcash-main-hashrate">
+                      <span class="zcash-main-hashrate-number">{{info.hashRate | hashSuffix: { zcash: true, fixed: true, hideUnit: true } }}</span><span class="zcash-main-hashrate-unit">kSol/s</span>
+                    </span>
+                  }
+                } @else {
+                  <span class="font-medium text-2xl whitespace-nowrap">
+                    {{info.hashRate | hashSuffix: { zcash: false } }}
+                  </span>
+                }
                 <table class="text-sm">
                   <thead>
                     <tr>
@@ -88,6 +107,11 @@
                   </tr>
                 </tbody>
               </table>
+              @if (info.ASICModel === 'BM1746' && info.hashRatePool !== undefined && info.hashRatePool !== null) {
+                <div class="text-xs text-secondary text-center mt-1 zcash-pool-credited">
+                  Pool credited: {{ info.hashRatePool | hashSuffix: { zcash: true, fixed: true } }}
+                </div>
+              }
             } @else {
               <ng-container *ngTemplateOutlet="powerFault" />
             }
@@ -108,7 +132,6 @@
                 <span class="font-medium text-2xl whitespace-nowrap">
                   @if (info.ASICModel === 'BM1746') { {{efficiency > 0 ? (efficiency | number: '1.2-2') + ' J/kSol' : '--'}} } @else { {{efficiency | number: '1.2-2'}} J/Th }
                 </span>
-                @if (info.ASICModel !== 'BM1746') {
                 <table class="text-sm">
                   <thead>
                     <tr>
@@ -120,12 +143,11 @@
                   <tbody>
                     <tr>
                       <td class="p-0 text-center leading-none whitespace-nowrap">
-                        {{expectedEfficiency | number: '1.2-2'}} J/Th
+                        @if (info.ASICModel === 'BM1746') { {{expectedEfficiency > 0 ? (expectedEfficiency | number: '1.2-2') + ' J/kSol' : '--'}} } @else { {{expectedEfficiency | number: '1.2-2'}} J/Th }
                       </td>
                     </tr>
                   </tbody>
                 </table>
-                }
               </div>
 
               <div>
@@ -702,7 +724,7 @@
               <div class="w-24 shrink-0 text-secondary">
                 <tooltip-text-icon
                   [text]="info.ASICModel === 'BM1746' ? 'Solutions' : 'Hashes'"
-                  [tooltip]="info.ASICModel === 'BM1746' ? 'Estimated solutions from accepted shares since the last restart.' : 'Approximate number of your total accumulated hashes (personal mining effort).'"
+                  [tooltip]="info.ASICModel === 'BM1746' ? 'Estimated solutions from verified ASIC results since the last restart.' : 'Approximate number of your total accumulated hashes (personal mining effort).'"
                 />
               </div>
               <div>

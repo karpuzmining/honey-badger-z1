@@ -217,7 +217,14 @@ uint8_t asic_initialize(GlobalState *GLOBAL_STATE, asic_init_mode_t mode, uint32
     SERIAL_clear_buffer();
 
     GLOBAL_STATE->ASIC_initalized = true;
-    uint8_t difficulty_power = calculate_effective_asic_difficulty(GLOBAL_STATE->POWER_MANAGEMENT_MODULE.expected_hashrate);
+    double difficulty_hashrate = GLOBAL_STATE->POWER_MANAGEMENT_MODULE.expected_hashrate;
+    if (GLOBAL_STATE->DEVICE_CONFIG.family.id == Z1MINI) {
+        /* Expected BM1746 output is telemetry only; keep the previous initialization behavior. */
+        difficulty_hashrate = GLOBAL_STATE->POWER_MANAGEMENT_MODULE.frequency_value *
+                              GLOBAL_STATE->DEVICE_CONFIG.family.asic.small_core_count *
+                              GLOBAL_STATE->DEVICE_CONFIG.family.asic_count / 1000.0;
+    }
+    uint8_t difficulty_power = calculate_effective_asic_difficulty(difficulty_hashrate);
     ASIC_set_difficulty(GLOBAL_STATE, difficulty_power);
     
     if (stabilization_delay_ms > 0) {

@@ -16,7 +16,7 @@ static const struct {
     int x, baseline, width;
     const lv_font_t * font;
 } layout[COUNT] = {
-    [HASH]   = {153, 76, 123, &hb_exact_hashrate},
+    [HASH]   = {153, 76, 161, &hb_exact_hashrate},
     [TEMP]   = {182, 107, 49, &hb_exact_stats},
     [POWER]  = {260, 107, 57, &hb_exact_stats},
     [CORE]   = {181, 138, 50, &hb_exact_stats},
@@ -56,6 +56,18 @@ static void set_value(int i, const char * text)
     const lv_font_t * font = layout[i].font;
     int spacing = 0;
 
+    if (i == HASH) {
+        /* Fixed font, spacing and box for every hashrate value. */
+        lv_obj_set_style_text_font(label, &hb_exact_hashrate, LV_PART_MAIN);
+        lv_obj_set_style_text_letter_space(label, 0, LV_PART_MAIN);
+        lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_RIGHT, LV_PART_MAIN);
+        lv_obj_set_pos(label, layout[HASH].x,
+                       layout[HASH].baseline - (font->line_height - font->base_line));
+        lv_obj_set_size(label, layout[HASH].width, font->line_height);
+        if (strcmp(lv_label_get_text(label), text) != 0) lv_label_set_text(label, text);
+        return;
+    }
+
     lv_font_glyph_dsc_t g = {0};
     int bearing = 0;
     if (text[0] && lv_font_get_glyph_dsc(font, &g, (uint8_t)text[0], (uint8_t)text[1])) {
@@ -67,12 +79,11 @@ static void set_value(int i, const char * text)
     int available = layout[i].width;
     if (width > available && len > 1) {
         spacing = -((width - available + len - 2) / (len - 1));
-        if (spacing < -1 && i != HASH) spacing = -1;
-        if (spacing < -3) spacing = -3;
+        if (spacing < -1) spacing = -1;
     }
     if (text_width(font, text, spacing) - bearing > available + 2 &&
-        (i == HASH || i == TEMP || i == POWER || i == CORE || i == FREQ)) {
-        font = i == HASH ? &hb_exact_stats : &hb_exact_footer;
+        (i == TEMP || i == POWER || i == CORE || i == FREQ)) {
+        font = &hb_exact_footer;
         spacing = 0;
         if (text[0] && lv_font_get_glyph_dsc(font, &g, (uint8_t)text[0], 0)) bearing = g.ofs_x;
     } else if (text_width(font, text, spacing) - bearing > available + 2 &&
@@ -125,6 +136,26 @@ lv_obj_t * hb_exact_create_main(void)
         lv_label_set_text(l, "");
         labels[i] = l;
     }
+    /* Move the background's unit to the heading row so the full-size number fits. */
+    lv_obj_t * unit_mask = lv_obj_create(scr);
+    lv_obj_remove_style_all(unit_mask);
+    lv_obj_set_pos(unit_mask, 274, 59);
+    lv_obj_set_size(unit_mask, 46, 17);
+    lv_obj_set_style_bg_color(unit_mask, lv_color_black(), LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(unit_mask, LV_OPA_COVER, LV_PART_MAIN);
+    lv_obj_remove_flag(unit_mask, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_move_to_index(unit_mask, 1);
+
+    lv_obj_t * unit = lv_label_create(scr);
+    lv_obj_remove_style_all(unit);
+    lv_label_set_long_mode(unit, LV_LABEL_LONG_CLIP);
+    lv_obj_set_style_text_font(unit, &hb_exact_stats, LV_PART_MAIN);
+    lv_obj_set_style_text_color(unit, lv_color_hex(0x68FFFF), LV_PART_MAIN);
+    lv_obj_set_style_text_align(unit, LV_TEXT_ALIGN_RIGHT, LV_PART_MAIN);
+    lv_label_set_text(unit, "kSol/s");
+    lv_obj_set_pos(unit, 264, 25);
+    lv_obj_set_size(unit, 50, hb_exact_stats.line_height);
+
     status_dot = dot(scr, 275, 8, 8);
     asic_dot = dot(scr, 254, 158, 7);
     lv_obj_add_event_cb(scr, deleted, LV_EVENT_DELETE, NULL);
@@ -141,7 +172,10 @@ void hb_exact_update(const hb_exact_values_t * v)
     if (!labels[HASH]) return;
     char b[48];
     float h = isfinite(v->hashrate) && v->hashrate > 0 ? v->hashrate : 0;
-    if (h < 99.995f) snprintf(b, sizeof(b), "%.2f", (double)h);
+    if (h < 100.0f) {
+        snprintf(b, sizeof(b), "%.2f", (double)h);
+        if (strcmp(b, "100.00") == 0) strcpy(b, "100.0");
+    }
     else if (h < 999.95f) snprintf(b, sizeof(b), "%.1f", (double)h);
     else if (h <= 99999.0f) snprintf(b, sizeof(b), "%.0f", (double)h);
     else snprintf(b, sizeof(b), "--");

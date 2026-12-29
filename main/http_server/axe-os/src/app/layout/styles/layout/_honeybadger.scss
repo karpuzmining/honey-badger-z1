@@ -3,6 +3,14 @@
  * lime green (#9eff00) corner brackets and monospace telemetry. */
 
 @font-face {
+  font-family: 'Honey Badger Hashrate';
+  src: url('/assets/hb/HoneyBadgerHashrate.ttf') format('truetype');
+  font-weight: 700;
+  font-style: italic;
+  font-display: swap;
+}
+
+@font-face {
   font-family: 'Black Ops One';
   src: url('/assets/hb/BlackOpsOne.ttf') format('truetype');
   font-weight: 400;

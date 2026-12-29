@@ -5,6 +5,7 @@ export interface HashSuffixArgs {
   power?: number;
   hideUnit?: boolean;
   zcash?: boolean;
+  fixed?: boolean;
 }
 
 @Pipe({
@@ -42,6 +43,14 @@ export class HashSuffixPipe implements PipeTransform {
 
     if (zcash && (value == null || !Number.isFinite(value) || value < 0)) {
       return args?.hideUnit ? '--' : '-- kSol/s';
+    }
+    if (zcash && args?.fixed) {
+      const k = value / 1000;
+      let text: string;
+      if (k < 99.995) text = k.toFixed(2);
+      else if (k < 999.95) text = k.toFixed(1);
+      else text = k <= 99999 ? k.toFixed(0) : '--';
+      return text + (args.hideUnit ? '' : ' kSol/s');
     }
     if (zcash) {
       // Keep a consistent kSol/s scale across cards, zero values and chart ticks.
