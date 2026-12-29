@@ -40,8 +40,21 @@ export class HashSuffixPipe implements PipeTransform {
     const zcash = !!args?.zcash;
     const suffixes = zcash ? HashSuffixPipe.ZCASH_SUFFIXES : HashSuffixPipe.SUFFIXES;
 
+    if (zcash && (value == null || !Number.isFinite(value) || value < 0)) {
+      return args?.hideUnit ? '--' : '-- kSol/s';
+    }
+    if (zcash) {
+      // Keep a consistent kSol/s scale across cards, zero values and chart ticks.
+      const text = (value / 1000).toLocaleString(undefined, {
+        useGrouping: false,
+        minimumFractionDigits: args?.tickmark ? 0 : 2,
+        maximumFractionDigits: 2
+      });
+      return text + (args?.hideUnit ? '' : ' kSol/s');
+    }
+
     if (value == null || value <= 0 || isNaN(value)) {
-      return args?.hideUnit ? '0' : (zcash ? '0 Sol/s' : '0 H/s');
+      return args?.hideUnit ? '0' : '0 H/s';
     }
 
     // Standard AxeOS reports GH/s; Zcash BM1746 reports Sol/s directly

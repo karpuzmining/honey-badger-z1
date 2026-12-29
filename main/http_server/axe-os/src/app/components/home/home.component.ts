@@ -761,10 +761,11 @@ export class HomeComponent implements OnInit, OnDestroy {
         tooltip: {
           filter: (tooltipItem: any) => tooltipItem.raw !== null && tooltipItem.raw !== undefined,
           callbacks: {
-            label: function (tooltipItem: any) {
+            label: (tooltipItem: any) => {
               let label = tooltipItem.dataset.label || '';
               if (label) {
-                return label += ': ' + HomeComponent.cbFormatValue(tooltipItem.raw, label);
+                return label += ': ' + HomeComponent.cbFormatValue(tooltipItem.raw, label,
+                  {zcash: this.latestInfo?.ASICModel === 'BM1746'});
               } else {
                 return tooltipItem.raw;
               }
@@ -843,7 +844,7 @@ export class HomeComponent implements OnInit, OnDestroy {
             color: primaryColor,
             callback: (value: number) => {
               const y1Dataset = this.chartData?.datasets?.find((d: any) => d.yAxisID === 'y');
-              return y1Dataset?.label ? HomeComponent.cbFormatValue(value, y1Dataset.label, {tickmark: true}) : value.toString();
+              return y1Dataset?.label ? HomeComponent.cbFormatValue(value, y1Dataset.label, {tickmark: true, zcash: this.latestInfo?.ASICModel === 'BM1746'}) : value.toString();
             }
           },
           grid: {
@@ -860,7 +861,7 @@ export class HomeComponent implements OnInit, OnDestroy {
             color: axis2Color,
             callback: (value: number) => {
               const y2Dataset = this.chartData?.datasets?.find((d: any) => d.yAxisID === 'y2');
-              return y2Dataset?.label ? HomeComponent.cbFormatValue(value, y2Dataset.label, {tickmark: true}) : value.toString();
+              return y2Dataset?.label ? HomeComponent.cbFormatValue(value, y2Dataset.label, {tickmark: true, zcash: this.latestInfo?.ASICModel === 'BM1746'}) : value.toString();
             }
           },
           grid: {
@@ -935,7 +936,13 @@ export class HomeComponent implements OnInit, OnDestroy {
             const values: Record<string, number | null> = {};
             allLabels.forEach(labelKey => {
               const labelIdx = stats.labels.indexOf(labelKey);
-              values[labelKey] = labelIdx !== -1 ? element[labelIdx] : null;
+              const value = labelIdx !== -1 ? element[labelIdx] : null;
+              values[labelKey] = value ?? null;
+              if (this.latestInfo?.ASICModel === 'BM1746' &&
+                  (labelKey === 'asicTemp' || labelKey === 'asicTemp2' || labelKey === 'vrTemp') &&
+                  value !== null && value <= 0) {
+                values[labelKey] = null;
+              }
             });
             return {
               timestamp: Date.now() - stats.currentTimestamp + (element[idxTimestamp] ?? 0),
@@ -1011,6 +1018,13 @@ export class HomeComponent implements OnInit, OnDestroy {
         processed.current = processed.current / 1000;
         processed.coreVoltageActual = processed.coreVoltageActual / 1000;
         processed.coreVoltage = processed.coreVoltage / 1000;
+        if (processed.ASICModel === 'BM1746') {
+          if (!processed.nominalVoltage || processed.nominalVoltage <= 0) {
+            processed.nominalVoltage = 12;
+          }
+          processed.voltage = Number(processed.voltage.toFixed(2));
+          processed.coreVoltageActual = Number(processed.coreVoltageActual.toFixed(3));
+        }
         return processed;
       }),
       tap(info => {
@@ -1366,7 +1380,7 @@ export class HomeComponent implements OnInit, OnDestroy {
         updateMessage(true, 'FALLBACK_STRATUM', 'info', 'Mining on fallback pool by user preference.');
       }
     }
-    updateMessage(!!(info.poolDifficulty > 0 && info.asicDifficulty && info.poolDifficulty < info.asicDifficulty), 'POOL_DIFFICULTY_LOW', 'warn', `Pool difficulty (${info.poolDifficulty}) is below ASIC difficulty (${info.asicDifficulty}).`);
+    updateMessage(!!(info.ASICModel !== 'BM1746' && info.poolDifficulty > 0 && info.asicDifficulty && info.poolDifficulty < info.asicDifficulty), 'POOL_DIFFICULTY_LOW', 'warn', `Pool difficulty (${info.poolDifficulty}) is below ASIC difficulty (${info.asicDifficulty}).`);
     if (info.coinbaseOutputs && info.coinbaseOutputs.length > 0) {
       let percentage = this.getPayoutPercentage(info);
       const warn = this.activePoolShareWarning;
@@ -1377,7 +1391,8 @@ export class HomeComponent implements OnInit, OnDestroy {
 
   private calculateEfficiency(info: ISystemInfo, key: 'hashRate' | 'hashRate_1m' | 'expectedHashrate'): number {
     const hashrate = info[key];
-    if (info.power_fault || hashrate <= 0) {
+    if (info.power_fault || !Number.isFinite(hashrate) || hashrate <= 0 ||
+        !Number.isFinite(info.power) || (info.ASICModel === 'BM1746' && info.z1Ramping)) {
       return 0;
     }
     return info.power / (hashrate / 1_000);
@@ -1465,6 +1480,9 @@ export class HomeComponent implements OnInit, OnDestroy {
     this.chartUnitGroups = ChartUnitGroups.map(group => {
       return {
         ...group,
+        name: this.latestInfo?.ASICModel === 'BM1746'
+          ? (group.value === 'hashrate' ? 'Hashrate (kSol/s)' : group.value === 'current' ? 'Core Current (A)' : group.name)
+          : group.name,
         labels: group.labels.filter(label => this.isSensorSupported(label))
       };
     }).filter(group => group.labels.length > 0 || group.value === 'none');
@@ -1666,7 +1684,7 @@ export class HomeComponent implements OnInit, OnDestroy {
       case 'hashrate':
       case 'hashrate_1m':
       case 'hashrate_10m':
-      case 'hashrate_1h':      return info.expectedHashrate;
+      case 'hashrate_1h':      return info.ASICModel === 'BM1746' ? Math.max(info.expectedHashrate || 0, 1000) : info.expectedHashrate;
       case 'errorPercentage':  return 1;
       case 'asicTemp':
       case 'asicTemp2':        return this.maxTemp;
@@ -1684,9 +1702,20 @@ export class HomeComponent implements OnInit, OnDestroy {
     }
   }
 
-  static getDataForLabel(label: string | undefined, info: ISystemInfo): number {
+  static getDataForLabel(label: string | undefined, info: ISystemInfo): number | null {
     if (!label) return 0.0;
     const metric = CHART_LABEL_TO_METRIC[label] || (label as ChartMetric);
+    if (info.ASICModel === 'BM1746') {
+      const value = HomeComponent.getRawDataForLabel(metric, info);
+      if (value === undefined || value === null || !Number.isFinite(value)) return null;
+      if ((metric === 'asicTemp' || metric === 'asicTemp2' || metric === 'vrTemp') && value <= 0) return null;
+      if (info.z1Ramping && ['hashrate', 'hashrate_1m', 'hashrate_10m', 'hashrate_1h', 'errorPercentage'].includes(metric)) return null;
+      return value;
+    }
+    return HomeComponent.getRawDataForLabel(metric, info);
+  }
+
+  private static getRawDataForLabel(metric: ChartMetric, info: ISystemInfo): number {
     switch (metric) {
       case 'hashrate':           return info.hashRate;
       case 'hashrate_1m':        return info.hashRate_1m;
@@ -1739,7 +1768,7 @@ export class HomeComponent implements OnInit, OnDestroy {
   }
 
   static cbFormatValue(value: number, datasetLabel: string, args?: any): string {
-    if (value === undefined || value === null) return '';
+    if (value === undefined || value === null || !Number.isFinite(value)) return '';
     const metric = CHART_LABEL_TO_METRIC[datasetLabel] || (datasetLabel as ChartMetric);
     switch (metric) {
       case 'hashrate':

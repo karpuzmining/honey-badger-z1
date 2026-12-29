@@ -24,7 +24,7 @@
     </div>
   }
 
-  <div class="grid-stack" [class.gs-edit-mode]="editMode" #gridStack>
+  <div class="grid-stack" [class.gs-edit-mode]="editMode" [class.zcash-dashboard]="info.ASICModel === 'BM1746'" #gridStack>
     <!-- Hashrate -->
     <div class="grid-stack-item" gs-id="hashrate">
       <div class="grid-stack-item-content">
@@ -35,7 +35,7 @@
             @if (!info.power_fault) {
               <div class="flex items-center justify-between gap-2 mb-4">
                 <span class="font-medium text-2xl whitespace-nowrap">
-                  {{info.hashRate | hashSuffix: { zcash: info.ASICModel === 'BM1746' } }}
+                  @if (info.z1Ramping && info.ASICModel === 'BM1746') { Starting... } @else { {{info.hashRate | hashSuffix: { zcash: info.ASICModel === 'BM1746' } }} }
                 </span>
                 <table class="text-sm">
                   <thead>
@@ -56,7 +56,7 @@
                   <tbody>
                     <tr>
                       <td class="p-0 text-center leading-none">
-                        {{info.errorPercentage | number: '1.2-2'}}%
+                        @if (info.ASICModel === 'BM1746' && info.z1Ramping) { -- } @else { {{info.errorPercentage | number: '1.2-2'}}% }
                       </td>
                       @if (info.expectedHashrate && info.ASICModel !== 'BM1746') {
                         <td class="p-0 pl-3 text-center leading-none whitespace-nowrap">
@@ -68,7 +68,7 @@
                 </table>
               </div>
 
-              <table class="px-1 border border-surface rounded-sm">
+              <table class="px-1 border border-surface rounded-sm averages-table">
                 <thead>
                   <tr>
                     @for (i of hashrateAverages; track i.key) {
@@ -82,7 +82,7 @@
                   <tr>
                     @for (i of hashrateAverages; track i.key) {
                       <td class="p-0 text-center text-primary font-medium">
-                        {{ info[i.key] | hashSuffix: { zcash: info.ASICModel === 'BM1746' } }}
+                        @if (info.z1Ramping && info.ASICModel === 'BM1746') { -- } @else { {{ info[i.key] | hashSuffix: { zcash: info.ASICModel === 'BM1746' } }} }
                       </td>
                     }
                   </tr>
@@ -106,8 +106,9 @@
             @if (!info.power_fault) {
               <div class="flex items-center justify-between gap-2 mb-4">
                 <span class="font-medium text-2xl whitespace-nowrap">
-                  @if (info.ASICModel === 'BM1746') { {{info.hashRate > 0 ? ((info.power / (info.hashRate / 1000)) | number: '1.2-2') + ' J/kSol' : '--'}} } @else { {{efficiency | number: '1.2-2'}} J/Th }
+                  @if (info.ASICModel === 'BM1746') { {{efficiency > 0 ? (efficiency | number: '1.2-2') + ' J/kSol' : '--'}} } @else { {{efficiency | number: '1.2-2'}} J/Th }
                 </span>
+                @if (info.ASICModel !== 'BM1746') {
                 <table class="text-sm">
                   <thead>
                     <tr>
@@ -124,11 +125,12 @@
                     </tr>
                   </tbody>
                 </table>
+                }
               </div>
 
               <div>
                 <span class="text-primary font-medium whitespace-nowrap">
-                  {{efficiencyAverage | number: '1.2-2'}} J/Th
+                  @if (info.ASICModel === 'BM1746') { {{efficiencyAverage > 0 ? (efficiencyAverage | number: '1.2-2') + ' J/kSol' : '--'}} } @else { {{efficiencyAverage | number: '1.2-2'}} J/Th }
                 </span>
                 <span class="text-secondary">
                   Average
@@ -193,8 +195,8 @@
             <div>
               <span class="block text-lg font-medium mb-4">Best Difficulty</span>
               <div class="font-medium text-2xl">
-                <span class="cursor-pointer" appTooltip="{{info.bestDiff | number:'1.0-0'}}" tooltipPosition="bottom">
-                  {{info.bestDiff | diffSuffix}}
+                <span class="cursor-pointer" appTooltip="{{info.bestDiff | number:(info.ASICModel === 'BM1746' ? '1.0-2' : '1.0-0')}}" tooltipPosition="bottom">
+                  @if (info.ASICModel === 'BM1746' && info.bestDiff <= 0) { -- } @else if (info.ASICModel === 'BM1746' && info.bestDiff < 1000) { {{info.bestDiff | number:'1.0-2'}} } @else { {{info.bestDiff | diffSuffix}} }
                 </span>
                 <span class="text-secondary text-lg">all-time best</span>
 
@@ -202,8 +204,8 @@
             </div>
           </div>
           <div>
-            <span class="font-medium cursor-pointer" appTooltip="{{info.bestSessionDiff | number:'1.0-0'}}" tooltipPosition="bottom">
-              {{info.bestSessionDiff | diffSuffix}}
+            <span class="font-medium cursor-pointer" appTooltip="{{info.bestSessionDiff | number:(info.ASICModel === 'BM1746' ? '1.0-2' : '1.0-0')}}" tooltipPosition="bottom">
+              @if (info.ASICModel === 'BM1746' && info.bestSessionDiff <= 0) { -- } @else if (info.ASICModel === 'BM1746' && info.bestSessionDiff < 1000) { {{info.bestSessionDiff | number:'1.0-2'}} } @else { {{info.bestSessionDiff | diffSuffix}} }
             </span>
             <span class="text-secondary text-lg">session best</span>
           </div>
@@ -252,14 +254,15 @@
 
           <div class="mb-4">
             <h6 class="flex justify-between mb-1">
-              Input Voltage<span>{{info.voltage}} V</span>
+              Input Voltage
+              <span>@if (info.ASICModel === 'BM1746' && info.voltage <= 0) { -- } @else { {{info.voltage}} V }</span>
             </h6>
-            <app-progressbar
+            <app-progressbar class="marked-progress"
               [value]="((info.voltage / (info.nominalVoltage + .5)) * 100)"
               [markers]="[{ value: (info.nominalVoltage / (info.nominalVoltage + .5)) * 100, label: info.nominalVoltage + ' V' }]">
             </app-progressbar>
             <!-- Adding 0.949 because we want to give it the 5mV headroom for weak psu's  -->
-            @if (info.voltage < (info.nominalVoltage) * 0.949) {
+            @if (info.voltage < (info.nominalVoltage) * 0.949 && !(info.ASICModel === 'BM1746' && info.voltage <= 0)) {
               <strong class="text-red-500">
                 Danger: Low Voltage
               </strong>
@@ -268,7 +271,12 @@
 
           <div class="mb-4">
             <h6 class="flex justify-between mb-1">
-              ASIC Frequency<span>{{info.actualFrequency | number: '1.0-4'}} MHz</span>
+              ASIC Frequency
+              <span>@if (info.ASICModel === 'BM1746' && info.z1Ramping) {
+                {{info.actualFrequency | number: '1.0-2'}} MHz (ramping)
+              } @else {
+                {{info.actualFrequency | number: '1.0-4'}} MHz
+              }</span>
             </h6>
             <app-progressbar [value]="(info.actualFrequency / maxFrequency) * 100"></app-progressbar>
           </div>
@@ -301,12 +309,14 @@
                   {{info.temp | number: '1.1-1'}} &deg;C
                 } @else if (info.hardware_fault && info.hardware_fault.includes('VR temp')) {
                   <span class="hb-warn-text">Unavailable (using VR temp)</span>
+                } @else if (info.ASICModel === 'BM1746' && info.z1Ramping && !info.hardware_fault) {
+                  <span class="text-secondary">Waiting for reading</span>
                 } @else {
                   <span class="hb-warn-text">Unavailable</span>
                 }
               </span>
             </h6>
-            <app-progressbar
+            <app-progressbar class="marked-progress"
               [value]="(info.temp / maxTemp) * 100"
               [markers]="[{ value: (info.temptarget / maxTemp) * 100, label: info.temptarget + ' °C', visible: info.autofanspeed === 1 && 0 >= info.temp2 }]">
             </app-progressbar>
@@ -494,8 +504,12 @@
               </div>
               @if (info.poolDifficulty > 0) {
                 <div class="flex items-center gap-1.5">
-                  <span>{{ info.poolDifficulty }}</span>
-                  @if (info.asicDifficulty && info.poolDifficulty < info.asicDifficulty) {
+                  @if (info.ASICModel === 'BM1746') {
+                    <span>{{ info.poolDifficulty | number:'1.0-3' }}</span>
+                  } @else {
+                    <span>{{ info.poolDifficulty }}</span>
+                  }
+                  @if (info.ASICModel !== 'BM1746' && info.asicDifficulty && info.poolDifficulty < info.asicDifficulty) {
                     <i class="pi pi-exclamation-triangle text-yellow-500 text-xs"
                       appTooltip="Pool difficulty is below ASIC difficulty ({{ info.asicDifficulty }})"
                       tooltipPosition="top"></i>
@@ -551,6 +565,8 @@
               <div class="cursor-pointer" appTooltip="{{info.networkDifficulty | number:'1.0-0'}}" tooltipPosition="bottom">
                 {{ info.networkDifficulty | diffSuffix }}
               </div>
+            } @else if (info.ASICModel === 'BM1746') {
+              <div class="text-secondary">--</div>
             }
           </div>
 
@@ -616,7 +632,19 @@
     <div class="grid-stack-item" gs-id="registers">
       <div class="grid-stack-item-content">
         <div class="card flex flex-col">
-          <h4 class="whitespace-nowrap overflow-hidden text-ellipsis font-medium">Hashrate Registers</h4>
+          <h4 class="whitespace-nowrap overflow-hidden text-ellipsis font-medium">
+            {{info.ASICModel === 'BM1746' ? 'Equihash Mining' : 'Hashrate Registers'}}
+          </h4>
+          @if (info.ASICModel === 'BM1746' && sparklineAsicRows.length === 0) {
+            <div class="flex flex-nowrap mb-1">
+              <div class="w-24 shrink-0 text-secondary">Algorithm</div>
+              <div>Equihash 200,9</div>
+            </div>
+            <div class="flex flex-nowrap mb-1">
+              <div class="w-24 shrink-0 text-secondary">Status</div>
+              <div>@if (info.miningPaused) { Paused } @else if (info.z1Ramping) { Starting... } @else { {{info.hashRate | hashSuffix: {zcash: true} }} }</div>
+            </div>
+          }
 
           @if (sparklineAsicRows.length > 0) {
             <div class="w-full flex-1 min-h-0 flex flex-col gap-1.5 overflow-hidden">
@@ -673,14 +701,18 @@
             <div class="flex flex-nowrap">
               <div class="w-24 shrink-0 text-secondary">
                 <tooltip-text-icon
-                  text="Hashes"
-                  tooltip="Approximate number of your total accumulated hashes (personal mining effort)."
+                  [text]="info.ASICModel === 'BM1746' ? 'Solutions' : 'Hashes'"
+                  [tooltip]="info.ASICModel === 'BM1746' ? 'Estimated solutions from accepted shares since the last restart.' : 'Approximate number of your total accumulated hashes (personal mining effort).'"
                 />
               </div>
               <div>
+                @if (info.ASICModel === 'BM1746') {
+                <span class="font-medium">{{(info.totalHashes || 0) / 1000000 | number:'1.0-2'}} MSol</span>
+                } @else {
                 <span class="cursor-pointer font-medium" appTooltip="{{info.totalHashes | number}} total hashes" tooltipPosition="bottom">
                   2<sup class="leading-none align-baseline relative -top-[0.4em]">{{info.totalLog2Work | number:'1.6-6'}}</sup>
                 </span>
+                }
               </div>
             </div>
           }

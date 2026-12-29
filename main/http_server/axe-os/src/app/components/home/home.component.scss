@@ -189,3 +189,29 @@ app-chart {
     }
 }
 
+
+.zcash-dashboard {
+    .marked-progress {
+        padding-bottom: 18px;
+    }
+}
+
+.zcash-dashboard {
+    .averages-table {
+        width: 100%;
+        table-layout: fixed;
+
+        td {
+            font-size: 0.75rem;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+    }
+}
+
+@container widget (max-width: 300px) {
+    .zcash-dashboard .averages-table td {
+        font-size: 0.62rem;
+    }
+}
