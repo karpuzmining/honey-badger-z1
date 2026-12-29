@@ -126,7 +126,7 @@ void app_main(void)
         ESP_LOGE(TAG, "No PSRAM available on ESP32 device!");
     }
 
-    ESP_LOGI(TAG, "Honey Badger Z1 starting. Z1 Mini board support is incomplete; do not flash this build onto a miner.");
+    ESP_LOGI(TAG, "Honey Badger Z1 starting.");
 
     if (xTaskCreateWithCaps(cpu_monitor_task, "cpu_monitor", 4096, (void *)&GLOBAL_STATE, 1, NULL, MALLOC_CAP_SPIRAM) != pdPASS) {
         ESP_LOGE(TAG, "Error creating cpu monitor task");
@@ -173,7 +173,11 @@ void app_main(void)
     }
 
     if (GLOBAL_STATE.DEVICE_CONFIG.family.id == Z1MINI) {
+#ifdef CONFIG_HONEY_BADGER_Z1_ENABLE_MINING
+        ESP_LOGI(TAG, "Board 810 selected. Recovered pins are enabled for I2C, display, and W5500 probe. Mining is enabled.");
+#else
         ESP_LOGW(TAG, "Board 810 selected. Recovered pins are enabled for I2C, display, and W5500 probe. ASIC reset stays low and mining stays off.");
+#endif
         ESP_ERROR_CHECK(asic_hold_reset_low());
     } else {
         ADC_init();

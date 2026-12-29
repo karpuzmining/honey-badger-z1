@@ -67,7 +67,7 @@ esp_err_t ISL68127_init(void)
     }
 
     isl_ready = true;
-    ESP_LOGI(TAG, "ISL68127 ready at I2C 0x%02X PAGE 0", ISL68127_I2C_ADDR);
+    ESP_LOGI(TAG, "ISL68127 ID OK (IC_DEVICE_ID=0x%08lX) at I2C 0x%02X PAGE 0", (unsigned long)device_id, ISL68127_I2C_ADDR);
     return ESP_OK;
 }
 

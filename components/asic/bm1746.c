@@ -8,6 +8,8 @@
 #include "serial.h"
 #include "bm1746_tmp451.h"
 #include "esp_timer.h"
+#include "freertos/semphr.h"
+#include <stdio.h>
 
 static const char * TAG = "bm1746";
 static const char * s_init_failure = NULL;
@@ -70,12 +72,81 @@ static bool bm1746_tx_read_reg(bool broadcast, uint8_t chip_addr, uint8_t reg)
     return SERIAL_send(frame, (int)sizeof(frame), true) >= 0;
 }
 
+static uint8_t s_last_probe_rx[64];
+static int s_last_probe_rx_len = 0;
+static int s_last_probe_baud = 0;
+
+static SemaphoreHandle_t s_uart_mutex = NULL;
+static volatile bool s_uart_reserved = false;
+
+static void uart_mutex_ensure(void)
+{
+    if (s_uart_mutex == NULL) {
+        s_uart_mutex = xSemaphoreCreateMutex();
+    }
+}
+
+void BM1746_uart_reserve(void)
+{
+    uart_mutex_ensure();
+    s_uart_reserved = true;
+    if (s_uart_mutex != NULL) {
+        (void)xSemaphoreTake(s_uart_mutex, portMAX_DELAY);
+    }
+    /* Drop anything the runtime poller left unread before probing. */
+    SERIAL_clear_buffer();
+    bm1746_stream_parser_init(&s_parser);
+    s_parser_ready = true;
+}
+
+void BM1746_uart_release(void)
+{
+    s_uart_reserved = false;
+    if (s_uart_mutex != NULL) {
+        (void)xSemaphoreGive(s_uart_mutex);
+    }
+}
+
+bool BM1746_uart_is_reserved(void)
+{
+    return s_uart_reserved;
+}
+
+static void log_hex_bytes(const char * prefix, const uint8_t * buf, int len)
+{
+    char hex[3 * 64 + 1];
+    int n = len;
+    if (n > 64) {
+        n = 64;
+    }
+    if (n < 0) {
+        n = 0;
+    }
+    for (int i = 0; i < n; i++) {
+        snprintf(hex + (i * 3), 4, "%02X ", buf[i]);
+    }
+    if (n == 0) {
+        hex[0] = '\0';
+    } else {
+        hex[n * 3 - 1] = '\0';
+    }
+    ESP_LOGE(TAG, "%s (%d bytes): %s", prefix, len, n > 0 ? hex : "<none>");
+}
+
+static void log_last_probe_rx(const char * why)
+{
+    char prefix[96];
+    snprintf(prefix, sizeof(prefix), "%s at %d baud, raw chip-ID reply", why, s_last_probe_baud);
+    log_hex_bytes(prefix, s_last_probe_rx, s_last_probe_rx_len);
+}
+
 static bool bm1746_probe_reg(bool broadcast, uint8_t chip_addr, uint8_t reg,
                              uint16_t timeout_ms, bm1746_probe_ctx_t * out_ctx)
 {
     ensure_parser_init();
     memset(out_ctx, 0, sizeof(*out_ctx));
     out_ctx->target_reg = reg;
+    s_last_probe_rx_len = 0;
 
     SERIAL_clear_buffer();
     if (!bm1746_tx_read_reg(broadcast, chip_addr, reg)) {
@@ -85,8 +156,11 @@ static bool bm1746_probe_reg(bool broadcast, uint8_t chip_addr, uint8_t reg,
     uint8_t rx_buf[64];
     int received = SERIAL_rx(rx_buf, (uint16_t)sizeof(rx_buf), timeout_ms);
     if (received <= 0) {
+        s_last_probe_rx_len = 0;
         return false;
     }
+    s_last_probe_rx_len = received > (int)sizeof(s_last_probe_rx) ? (int)sizeof(s_last_probe_rx) : received;
+    memcpy(s_last_probe_rx, rx_buf, (size_t)s_last_probe_rx_len);
 
     bm1746_stream_parser_feed(&s_parser, rx_buf, (size_t)received, on_probe_short_resp, NULL, out_ctx);
     return out_ctx->target_reg_seen || out_ctx->chip_id_seen;
@@ -100,6 +174,7 @@ static bool bm1746_detect_and_switch_baud(void)
     s_current_baud = BM1746_BAUD_SLOW;
     (void)SERIAL_set_baud(BM1746_BAUD_SLOW);
 
+    s_last_probe_baud = BM1746_BAUD_SLOW;
     bool seen_slow = bm1746_probe_reg(true, 0x00u, BM1746_REG_CHIP_ID, 300u, &probe) && probe.chip_id_seen;
     if (seen_slow) {
         ESP_LOGI(TAG, "BM1746 detected at %d baud, switching to %d baud (bt8d=0)",
@@ -123,6 +198,7 @@ static bool bm1746_detect_and_switch_baud(void)
 
     /* Probe fast baud in case the chip stayed at bt8d=0 across a soft reset */
     if (SERIAL_set_baud(BM1746_BAUD_FAST) == ESP_OK) {
+        s_last_probe_baud = BM1746_BAUD_FAST;
         if (bm1746_probe_reg(true, 0x00u, BM1746_REG_CHIP_ID, 300u, &probe) && probe.chip_id_seen) {
             ESP_LOGI(TAG, "BM1746 already responding at %d baud", BM1746_BAUD_FAST);
             s_reg_1c_value = BM1746_BAUD_FAST_REG;
@@ -190,6 +266,8 @@ uint8_t BM1746_init(GlobalState * GLOBAL_STATE)
     if (!bm1746_probe_reg(true, 0x00u, BM1746_REG_CHIP_ID, 300u, &probe)) {
         ESP_LOGW(TAG, "No BM1746 chip-ID response at %d. ASIC reset stays asserted and mining stays off.",
                  BM1746_BAUD_SLOW);
+        s_last_probe_baud = BM1746_BAUD_SLOW;
+        log_last_probe_rx("BM1746 probe failed");
         return 0;
     }
 
@@ -216,6 +294,7 @@ uint8_t BM1746_init(GlobalState * GLOBAL_STATE)
 
     if (!bm1746_detect_and_switch_baud()) {
         ESP_LOGE(TAG, "BM1746 chip ID 0x1746 not detected at slow or fast baud");
+        log_last_probe_rx("BM1746 detect failed");
         s_init_failure = "BM1746 not detected";
         return 0;
     }
@@ -233,6 +312,7 @@ uint8_t BM1746_init(GlobalState * GLOBAL_STATE)
     bm1746_probe_ctx_t probe;
     if (!bm1746_probe_reg(true, 0x00u, BM1746_REG_CHIP_ID, 300u, &probe) || !probe.chip_id_seen) {
         ESP_LOGE(TAG, "BM1746 did not respond to chip-ID read after address assignment");
+        log_last_probe_rx("BM1746 chip-ID after address assignment failed");
         s_init_failure = "BM1746 not detected";
         return 0;
     }
@@ -268,7 +348,7 @@ uint8_t BM1746_init(GlobalState * GLOBAL_STATE)
 
 bool BM1746_send_zcash_header(uint8_t job_id, const uint8_t header140[BM1746_WORK_HEADER_LEN])
 {
-    if (header140 == NULL) {
+    if (header140 == NULL || s_uart_reserved) {
         return false;
     }
 #ifndef CONFIG_HONEY_BADGER_Z1_ENABLE_MINING
@@ -292,7 +372,14 @@ typedef struct {
 
 static bm1746_tmp451_channel_t s_tmp451_remote;
 static bm1746_tmp451_channel_t s_tmp451_local;
-static volatile bool s_tmp451_extended = true; /* stock init writes config 0x09 = 0x04 (RANGE) */
+/*
+ * Stock init writes TMP451 config 0x09 = 0x04, which sets RANGE.
+ * Always decode as extended (raw - 64). A config readback is logged only;
+ * a zero or stale reply must not switch conversion to standard range.
+ */
+static volatile uint8_t s_tmp451_config = 0xFFu;
+static volatile bool s_tmp451_config_seen = false;
+static uint32_t s_tmp451_log_count = 0;
 static volatile bool s_tmp451_remote_open = false;
 static volatile uint8_t s_tmp451_pending_reg = 0xFFu;
 
@@ -300,7 +387,7 @@ static volatile uint8_t s_tmp451_pending_reg = 0xFFu;
 
 static void tmp451_store(bm1746_tmp451_channel_t * ch, uint8_t high, uint8_t low)
 {
-    ch->temp_c = bm1746_tmp451_convert(high, low, s_tmp451_extended);
+    ch->temp_c = bm1746_tmp451_convert(high, low, true);
     ch->valid = true;
     ch->updated_us = esp_timer_get_time();
 }
@@ -320,7 +407,18 @@ static void on_runtime_short_resp(const bm1746_short_resp_t * resp, void * ctx)
 
     switch (pending) {
     case BM1746_TMP451_REG_CONFIG:
-        s_tmp451_extended = (data & BM1746_TMP451_CONFIG_RANGE_BIT) != 0u;
+        s_tmp451_config = data;
+        s_tmp451_config_seen = true;
+        if (s_tmp451_log_count < 6u) {
+            ESP_LOGI(TAG, "TMP451 config reply 0x%08lX data=0x%02X range_bit=%u",
+                     (unsigned long)resp->value, data, (unsigned)((data & BM1746_TMP451_CONFIG_RANGE_BIT) != 0u));
+        } else {
+            ESP_LOGD(TAG, "TMP451 config reply 0x%08lX data=0x%02X range_bit=%u",
+                     (unsigned long)resp->value, data, (unsigned)((data & BM1746_TMP451_CONFIG_RANGE_BIT) != 0u));
+        }
+        if ((data & BM1746_TMP451_CONFIG_RANGE_BIT) == 0u) {
+            ESP_LOGW(TAG, "TMP451 config readback 0x%02X lacks RANGE bit; still decoding as extended (raw - 64)", data);
+        }
         break;
     case BM1746_TMP451_REG_STATUS:
         s_tmp451_remote_open = (data & BM1746_TMP451_STATUS_OPEN_BIT) != 0u;
@@ -332,6 +430,19 @@ static void on_runtime_short_resp(const bm1746_short_resp_t * resp, void * ctx)
     case BM1746_TMP451_REG_REMOTE_LO:
         if (s_tmp451_remote.have_high) {
             tmp451_store(&s_tmp451_remote, s_tmp451_remote.high, data);
+            {
+                float ext = bm1746_tmp451_convert(s_tmp451_remote.high, data, true);
+                float std = bm1746_tmp451_convert(s_tmp451_remote.high, data, false);
+                if (s_tmp451_log_count < 6u) {
+                    ESP_LOGI(TAG, "TMP451 remote reply 0x%08lX hi=0x%02X lo=0x%02X extended=%.4fC standard=%.4fC config=%s0x%02X",
+                             (unsigned long)resp->value, s_tmp451_remote.high, data, ext, std,
+                             s_tmp451_config_seen ? "" : "unread/", s_tmp451_config);
+                } else {
+                    ESP_LOGD(TAG, "TMP451 remote reply 0x%08lX hi=0x%02X lo=0x%02X extended=%.4fC standard=%.4fC",
+                             (unsigned long)resp->value, s_tmp451_remote.high, data, ext, std);
+                }
+                s_tmp451_log_count++;
+            }
         }
         break;
     case BM1746_TMP451_REG_LOCAL_HI:
@@ -341,6 +452,19 @@ static void on_runtime_short_resp(const bm1746_short_resp_t * resp, void * ctx)
     case BM1746_TMP451_REG_LOCAL_LO:
         if (s_tmp451_local.have_high) {
             tmp451_store(&s_tmp451_local, s_tmp451_local.high, data);
+            {
+                float ext = bm1746_tmp451_convert(s_tmp451_local.high, data, true);
+                float std = bm1746_tmp451_convert(s_tmp451_local.high, data, false);
+                if (s_tmp451_log_count < 6u) {
+                    ESP_LOGI(TAG, "TMP451 local reply 0x%08lX hi=0x%02X lo=0x%02X extended=%.4fC standard=%.4fC config=%s0x%02X",
+                             (unsigned long)resp->value, s_tmp451_local.high, data, ext, std,
+                             s_tmp451_config_seen ? "" : "unread/", s_tmp451_config);
+                } else {
+                    ESP_LOGD(TAG, "TMP451 local reply 0x%08lX hi=0x%02X lo=0x%02X extended=%.4fC standard=%.4fC",
+                             (unsigned long)resp->value, s_tmp451_local.high, data, ext, std);
+                }
+                s_tmp451_log_count++;
+            }
         }
         break;
     default:
@@ -350,14 +474,35 @@ static void on_runtime_short_resp(const bm1746_short_resp_t * resp, void * ctx)
 
 size_t BM1746_poll_rx(bm1746_solution_cb_t on_solution, void * ctx, uint16_t timeout_ms)
 {
+    if (s_uart_reserved) {
+        return 0;
+    }
+    uart_mutex_ensure();
+    if (s_uart_mutex != NULL && xSemaphoreTake(s_uart_mutex, 0) != pdTRUE) {
+        return 0;
+    }
+    if (s_uart_reserved) {
+        if (s_uart_mutex != NULL) {
+            (void)xSemaphoreGive(s_uart_mutex);
+        }
+        return 0;
+    }
     ensure_parser_init();
     uint8_t rx_buf[256];
     int received = SERIAL_rx(rx_buf, (uint16_t)sizeof(rx_buf), timeout_ms);
     if (received <= 0) {
+        if (s_uart_mutex != NULL) {
+            (void)xSemaphoreGive(s_uart_mutex);
+        }
         return 0;
     }
-    bm1746_stream_parser_feed(&s_parser, rx_buf, (size_t)received, on_runtime_short_resp, on_solution, ctx);
-    return (size_t)received;
+    if (received > 0) {
+        bm1746_stream_parser_feed(&s_parser, rx_buf, (size_t)received, on_runtime_short_resp, on_solution, ctx);
+    }
+    if (s_uart_mutex != NULL) {
+        (void)xSemaphoreGive(s_uart_mutex);
+    }
+    return received > 0 ? (size_t)received : 0u;
 }
 
 bool BM1746_request_tmp451_read(uint8_t tmp_reg)
@@ -366,6 +511,9 @@ bool BM1746_request_tmp451_read(uint8_t tmp_reg)
     (void)tmp_reg;
     return false;
 #else
+    if (s_uart_reserved) {
+        return false;
+    }
     uint32_t req = bm1746_pack_i2c_misc_ctrl(BM1746_TMP451_I2C_ADDR, tmp_reg, false, 0u);
     s_tmp451_pending_reg = tmp_reg;
     if (!bm1746_tx_write_reg(false, 0x00u, BM1746_REG_I2C_CTRL, req)) {
@@ -405,6 +553,9 @@ float BM1746_get_cached_board_temp(void)
 
 void BM1746_tmp451_reset_cache(void)
 {
+    s_tmp451_config = 0xFFu;
+    s_tmp451_config_seen = false;
+    s_tmp451_log_count = 0;
     s_tmp451_remote.valid = false;
     s_tmp451_remote.have_high = false;
     s_tmp451_local.valid = false;

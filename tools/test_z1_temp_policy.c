@@ -24,6 +24,22 @@ int main(void)
     expect_close("standard signed", bm1746_tmp451_convert(0xF6, 0, false), -10.0f);
     expect_close("fraction", bm1746_tmp451_convert(96, 0x80, true), 32.5f);
 
+    /*
+     * boot-2aafd8f.log reported ASIC 96.3125 C, which is 32.3125 + 64.
+     * The serial log contains TMP451 TX frames only; RX reply bytes were not captured.
+     * 0.3125 C is low-byte fraction 5/16, so low byte 0x50.
+     * Decode must stay extended even if a config readback lacks the RANGE bit.
+     */
+    expect_close("bench 96.3125 standard", bm1746_tmp451_convert(96, 0x50, false), 96.3125f);
+    expect_close("bench 96.3125 extended", bm1746_tmp451_convert(96, 0x50, true), 32.3125f);
+    {
+        uint8_t cfg = 0;
+        /* Synthetic bridge reply: valid, dev 76, TMP451 reg 0x03, data 0x00 (RANGE clear). */
+        assert(bm1746_tmp451_decode_reply(0x01980300u, 0x03u, &cfg) && cfg == 0x00u);
+        assert((cfg & BM1746_TMP451_CONFIG_RANGE_BIT) == 0u);
+        expect_close("ignore missing range bit", bm1746_tmp451_convert(96, 0x50, true), 32.3125f);
+    }
+
     /* Reply 0x01980160: valid, dev 76, reg 1, data 0x60. */
     assert(bm1746_tmp451_decode_reply(0x01980160u, 0x01u, &data) && data == 0x60u);
     assert(!bm1746_tmp451_decode_reply(0x01980160u, 0x00u, &data));

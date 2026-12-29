@@ -76,6 +76,7 @@ typedef struct {
     int64_t last_tmp451_us;
     uint8_t tmp451_step;
     bool asic_was_initialized;
+    bool first_job_sent;
 
     int64_t hr_window_start_us;
     uint32_t hr_window_solutions;
@@ -160,6 +161,10 @@ static bool zcash_dispatch_current_job(zcash_session_t * s)
     }
 
     s->last_dispatch_us = esp_timer_get_time();
+    if (!s->first_job_sent) {
+        s->first_job_sent = true;
+        ESP_LOGI(TAG, "First Zcash job dispatched to BM1746 (asic job id=%u)", (unsigned)asic_job_id);
+    }
     return true;
 }
 
@@ -169,6 +174,8 @@ static void on_bm1746_solution(const bm1746_solution_t * sol, void * ctx)
     if (s == NULL || sol == NULL) {
         return;
     }
+
+    ESP_LOGI(TAG, "BM1746 solution received (asic job id=%u)", (unsigned)sol->job_id);
 
     zcash_dispatched_job_t * slot = &s->job_ring[sol->job_id % ZCASH_JOB_RING_SIZE];
     if (!slot->valid || slot->asic_job_id != sol->job_id) {
@@ -188,6 +195,7 @@ static void on_bm1746_solution(const bm1746_solution_t * sol, void * ctx)
     }
 
     s->hr_window_solutions++;
+    ESP_LOGI(TAG, "BM1746 solution verified (Equihash 200,9, asic job id=%u)", (unsigned)sol->job_id);
 
     uint8_t hash_be[ZCASH_STRATUM_TARGET_LEN];
     equihash_zcash_block_hash_be(header140, sol->solution, hash_be);
@@ -278,7 +286,9 @@ static void handle_stratum_json_line(zcash_session_t * s, const char * line)
                     s->current_job = parsed;
                     s->has_job = true;
                     POOL_notify_work_received(s->gs, s->pool_idx);
-                    (void)zcash_dispatch_current_job(s);
+                    if (!BM1746_uart_is_reserved()) {
+                        (void)zcash_dispatch_current_job(s);
+                    }
                 } else {
                     ESP_LOGW(TAG, "Failed to parse Zcash mining.notify fields");
                 }
@@ -488,7 +498,11 @@ static void run_zcash_pool_session(zcash_session_t * s, uint16_t pool_idx)
             break;
         }
 
-        (void)BM1746_poll_rx(on_bm1746_solution, s, 20u);
+        if (!BM1746_uart_is_reserved()) {
+            (void)BM1746_poll_rx(on_bm1746_solution, s, 20u);
+        } else {
+            vTaskDelay(pdMS_TO_TICKS(20));
+        }
 
         int64_t now_us = esp_timer_get_time();
 
@@ -500,11 +514,12 @@ static void run_zcash_pool_session(zcash_session_t * s, uint16_t pool_idx)
             if (!s->asic_was_initialized) {
                 s->asic_was_initialized = true;
                 s->last_dispatch_us = 0;
+                s->first_job_sent = false;
                 s->tmp451_step = 0;
                 BM1746_tmp451_reset_cache();
             }
         }
-        if (gs->ASIC_initalized && (now_us - s->last_tmp451_us) >= ZCASH_TMP451_POLL_US) {
+        if (gs->ASIC_initalized && !BM1746_uart_is_reserved() && (now_us - s->last_tmp451_us) >= ZCASH_TMP451_POLL_US) {
             /* Stock TMP451 sequence: config, status, remote hi/lo, local hi/lo. */
             static const uint8_t seq[] = {
                 BM1746_TMP451_REG_CONFIG,
@@ -520,8 +535,9 @@ static void run_zcash_pool_session(zcash_session_t * s, uint16_t pool_idx)
             s->last_tmp451_us = now_us;
         }
 
-        if (gs->ASIC_initalized && s->has_job && s->has_target && s->subscribed && s->authorized &&
-            (now_us - s->last_dispatch_us) >= ZCASH_WORK_ROLL_INTERVAL_US) {
+        if (gs->ASIC_initalized && !BM1746_uart_is_reserved() &&
+            s->has_job && s->has_target && s->subscribed && s->authorized &&
+            (!s->first_job_sent || (now_us - s->last_dispatch_us) >= ZCASH_WORK_ROLL_INTERVAL_US)) {
             (void)zcash_dispatch_current_job(s);
         }
 

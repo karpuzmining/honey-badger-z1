@@ -75,6 +75,7 @@ uint8_t asic_initialize(GlobalState *GLOBAL_STATE, asic_init_mode_t mode, uint32
     ESP_LOGI(TAG, "Starting ASIC initialization (%s mode)", mode_str);
 
     if (GLOBAL_STATE->DEVICE_CONFIG.family.asic.id == BM1746) {
+        BM1746_uart_reserve();
 #ifdef CONFIG_HONEY_BADGER_Z1_ENABLE_MINING
         ESP_LOGI(TAG, "Starting Z1 Mini power-up sequence and BM1746 Equihash ASIC init");
 
@@ -98,6 +99,7 @@ uint8_t asic_initialize(GlobalState *GLOBAL_STATE, asic_init_mode_t mode, uint32
                      (int)seq, (int)last_vout_mv, (unsigned)applied_mv);
             GLOBAL_STATE->ASIC_initalized = false;
             GLOBAL_STATE->SYSTEM_MODULE.asic_status = "Z1 core supply failed";
+            BM1746_uart_release();
             return 0;
         }
 
@@ -116,15 +118,19 @@ uint8_t asic_initialize(GlobalState *GLOBAL_STATE, asic_init_mode_t mode, uint32
             GLOBAL_STATE->ASIC_initalized = false;
             const char * why = BM1746_last_init_failure();
             GLOBAL_STATE->SYSTEM_MODULE.asic_status = (why != NULL) ? why : "BM1746 init failed";
+            BM1746_uart_release();
             return 0;
         }
 
         GLOBAL_STATE->ASIC_initalized = true;
         /* NULL keeps the normal screens; a non-NULL asic_status takes over the display. */
         GLOBAL_STATE->SYSTEM_MODULE.asic_status = NULL;
+        ESP_LOGI(TAG, "Z1 Mini VOUT readback confirmed: %d mV (target %u mV)", (int)last_vout_mv, (unsigned)applied_mv);
+        ESP_LOGI(TAG, "Z1 Mini ASIC reset released");
         if (stabilization_delay_ms > 0) {
             vTaskDelay(pdMS_TO_TICKS(stabilization_delay_ms));
         }
+        BM1746_uart_release();
         return chips;
 #else
         ESP_LOGW(TAG, "BM1746 mining stays off: probing chip ID only, buck off and ASIC reset asserted");
@@ -132,6 +138,7 @@ uint8_t asic_initialize(GlobalState *GLOBAL_STATE, asic_init_mode_t mode, uint32
         (void)asic_hold_reset_low();
         uint8_t chips = BM1746_init(GLOBAL_STATE);
         GLOBAL_STATE->SYSTEM_MODULE.asic_status = "BM1746 mining disabled";
+        BM1746_uart_release();
         return chips;
 #endif
     }
