@@ -61,6 +61,11 @@ jobs:
             components/asic/bm1746_protocol.c
           /tmp/test_zcash_stratum
 
+      - name: Test Zcash rolling hashrate and solution statistics
+        run: |
+          gcc -std=c11 -Wall -Wextra -Werror -I components/equihash/include             -o /tmp/test_zcash_hashrate tools/test_zcash_hashrate.c             components/equihash/zcash_hashrate.c components/equihash/zcash_stratum.c             components/equihash/equihash_zcash.c -lm
+          /tmp/test_zcash_hashrate
+
       - name: Test Z1 Mini power-up sequence (MINING=OFF and MINING=ON)
         run: |
           gcc -std=c11 -Wall -Wextra -Werror -UCONFIG_HONEY_BADGER_Z1_ENABLE_MINING -I main/power \
