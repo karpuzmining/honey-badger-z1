@@ -57,6 +57,14 @@ static bool mock_get_u8(void *ctx, const char *key, uint8_t *out)
     return true;
 }
 
+static bool mock_get_u16(void *ctx, const char *key, uint16_t *out)
+{
+    mock_kv_t *it = find_kv((mock_nvs_t *)ctx, key, false);
+    if (!it || it->type != KV_U16) return false;
+    *out = it->u16;
+    return true;
+}
+
 static bool mock_set_u8(void *ctx, const char *key, uint8_t val)
 {
     mock_kv_t *it = find_kv((mock_nvs_t *)ctx, key, true);
@@ -115,6 +123,7 @@ static bool mock_commit(void *ctx)
 
 static const z1_stock_nvs_ops_t mock_ops = {
     .get_u8 = mock_get_u8,
+    .get_u16 = mock_get_u16,
     .set_u8 = mock_set_u8,
     .set_u16 = mock_set_u16,
     .set_u64 = mock_set_u64,
@@ -212,7 +221,7 @@ static void test_full_import_and_idempotency(void)
     assert(find_kv(&nvs, "manualfanspeed", false)->u16 == 65);
     assert(find_kv(&nvs, "temptarget", false)->u16 == 58);
     assert(find_kv(&nvs, "invertscreen", false)->u16 == 0);
-    assert(find_kv(&nvs, "rotation", false)->u16 == 180);
+    assert(find_kv(&nvs, "rotation", false)->u16 == 0);
     assert(find_kv(&nvs, "bestdiff", false)->u64 == 123456789ULL);
 
     /* Verify marker set and json_cfg preserved */
@@ -288,12 +297,75 @@ static void test_partial_json_without_wifi_preserves_existing_wifi(void)
     assert(find_kv(&nvs, "pool_2", false) == NULL);
 }
 
+
+static void test_rotation_mapping(void)
+{
+    assert(z1_stock_rotation_from_flip(true) == 0);
+    assert(z1_stock_rotation_from_flip(false) == 180);
+}
+
+static void test_rotation_fix_corrects_stored_180_once(void)
+{
+    mock_nvs_t nvs;
+    memset(&nvs, 0, sizeof(nvs));
+    mock_set_u8(&nvs, Z1_STOCK_IMPORT_MARKER_KEY, 1);
+    mock_set_u16(&nvs, "rotation", 180);
+    mock_set_u16(&nvs, "asicvoltage", 780);
+    mock_set_str(&nvs, "wifissid", "KeepMe");
+
+    assert(z1_stock_rotation_fix_run(&mock_ops, &nvs));
+    assert(find_kv(&nvs, "rotation", false)->u16 == 0);
+    assert(find_kv(&nvs, Z1_STOCK_ROT_FIX_MARKER_KEY, false)->u8 == 1);
+    assert(find_kv(&nvs, "asicvoltage", false)->u16 == 780);
+    assert(strcmp(find_kv(&nvs, "wifissid", false)->str, "KeepMe") == 0);
+
+    /* Later user choice of 180 must stick. */
+    mock_set_u16(&nvs, "rotation", 180);
+    assert(z1_stock_rotation_fix_run(&mock_ops, &nvs));
+    assert(find_kv(&nvs, "rotation", false)->u16 == 180);
+}
+
+static void test_rotation_fix_leaves_other_values(void)
+{
+    mock_nvs_t nvs;
+    memset(&nvs, 0, sizeof(nvs));
+    mock_set_u8(&nvs, Z1_STOCK_IMPORT_MARKER_KEY, 1);
+    mock_set_u16(&nvs, "rotation", 90);
+    assert(z1_stock_rotation_fix_run(&mock_ops, &nvs));
+    assert(find_kv(&nvs, "rotation", false)->u16 == 90);
+
+    mock_nvs_t fresh;
+    memset(&fresh, 0, sizeof(fresh));
+    mock_set_u16(&fresh, "rotation", 180);
+    assert(z1_stock_rotation_fix_run(&mock_ops, &fresh));
+    assert(find_kv(&fresh, "rotation", false)->u16 == 180);
+    assert(find_kv(&fresh, Z1_STOCK_ROT_FIX_MARKER_KEY, false)->u8 == 1);
+}
+
+static void test_fresh_import_marks_rotation_fix_done(void)
+{
+    mock_nvs_t nvs;
+    memset(&nvs, 0, sizeof(nvs));
+    const char *json = "{\"flipscreen\":0,\"stratumurl\":\"pool.example.org\"}";
+    seed_blob(&nvs, Z1_STOCK_IMPORT_JSON_KEY, json, strlen(json));
+    size_t imported = 0;
+    assert(z1_stock_import_run(&mock_ops, &nvs, &imported) == Z1_STOCK_IMPORT_OK);
+    assert(find_kv(&nvs, "rotation", false)->u16 == 180);
+    assert(find_kv(&nvs, Z1_STOCK_ROT_FIX_MARKER_KEY, false)->u8 == 1);
+    assert(z1_stock_rotation_fix_run(&mock_ops, &nvs));
+    assert(find_kv(&nvs, "rotation", false)->u16 == 180);
+}
+
 int main(void)
 {
     test_full_import_and_idempotency();
     test_absent_json_cfg_is_harmless();
     test_invalid_json_does_not_set_marker();
     test_partial_json_without_wifi_preserves_existing_wifi();
+    test_rotation_mapping();
+    test_rotation_fix_corrects_stored_180_once();
+    test_rotation_fix_leaves_other_values();
+    test_fresh_import_marks_rotation_fix_done();
     printf("PASS: z1_stock_import host tests\n");
     return 0;
 }

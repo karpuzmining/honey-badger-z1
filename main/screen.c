@@ -4,7 +4,6 @@
 #include "esp_err.h"
 #include "esp_check.h"
 #include "lvgl.h"
-#include "lvgl__lvgl/src/misc/cache/instance/lv_image_cache.h"
 #include "esp_lvgl_port.h"
 #include "global_state.h"
 #include "screen.h"
@@ -20,8 +19,8 @@ typedef enum {
     SCR_WELCOME,
     SCR_FIRMWARE,
     SCR_CONNECTION,
-    SCR_BITAXE_LOGO,
-    SCR_OSMU_LOGO,
+    SCR_HONEY_BADGER_LOGO,
+    SCR_HONEY_BADGER_LOGO_ALT,
     SCR_URLS,
     SCR_STATS,
     SCR_MINING,
@@ -33,25 +32,15 @@ typedef enum {
 #define BUTTON_WAKE_MS 5000
 
 #define SCR_CAROUSEL_START SCR_URLS
-#define BITAXE_LOGO_INVERTED_SIZE (77 * 30 * 2)
-#define OSMU_LOGO_INVERTED_SIZE (125 * 27 * 2)
 
-extern const lv_img_dsc_t bitaxe_logo;
-extern const lv_img_dsc_t bitaxe_logo_large;
-extern const lv_img_dsc_t osmu_logo;
+extern const lv_img_dsc_t honey_badger_logo;
 extern const lv_img_dsc_t identify_text;
-extern const lv_img_dsc_t bitaxe_background;
+extern const lv_img_dsc_t honey_badger_background;
 extern const lv_font_t ui_font_DigitalNumbers16;
 extern const lv_font_t ui_font_DigitalNumbers28;
 extern const lv_font_t ui_font_OpenSansBold13;
 extern const lv_font_t ui_font_OpenSansBold14;
 extern const lv_font_t ui_font_AngelWish40;
-
-static lv_img_dsc_t bitaxe_logo_inverted;
-static lv_img_dsc_t osmu_logo_inverted;
-static uint8_t bitaxe_logo_inverted_map[BITAXE_LOGO_INVERTED_SIZE];
-static uint8_t osmu_logo_inverted_map[OSMU_LOGO_INVERTED_SIZE];
-static bool inverted_logos_ready;
 
 static lv_obj_t * screens[MAX_SCREENS];
 static int delays_ms[MAX_SCREENS] = {0, 0, 0, 0, 0, 1000, 3000, 3000, 10000, 10000, 10000, 10000};
@@ -89,14 +78,7 @@ static lv_obj_t *stats_hashrate_label;
 static lv_obj_t *stats_efficiency_label;
 static lv_obj_t *stats_difficulty_label;
 static lv_obj_t *stats_temp_label;
-static lv_obj_t *stats_fan_rpm_label;
-static lv_obj_t *stats_vin_label;
-static lv_obj_t *stats_vcore_label;
-static lv_obj_t *stats_current_label;
-static lv_obj_t *stats_power_label;
-static lv_obj_t *stats_uptime_label;
-static lv_obj_t *stats_ip_label;
-static lv_obj_t *stats_logo_label;
+static lv_obj_t *stats_vr_temp_label;
 
 static lv_obj_t *wifi_rssi_value_label;
 static lv_obj_t *wifi_signal_strength_label;
@@ -179,74 +161,6 @@ static lv_obj_t * create_positioned_label(
     return label;
 }
 
-static void format_compact_uptime(char * buf, size_t buf_size, int64_t start_time_us)
-{
-    uint32_t uptime_seconds = (esp_timer_get_time() - start_time_us) / 1000000;
-    uint32_t days = uptime_seconds / (24 * 3600);
-    uptime_seconds %= (24 * 3600);
-    uint32_t hours = uptime_seconds / 3600;
-    uptime_seconds %= 3600;
-    uint32_t minutes = uptime_seconds / 60;
-    uptime_seconds %= 60;
-
-    if (days > 0) {
-        snprintf(buf, buf_size, "%" PRIu32 "d %" PRIu32 "h %" PRIu32 "m", days, hours, minutes);
-    } else if (hours > 0) {
-        snprintf(buf, buf_size, "%" PRIu32 "h %" PRIu32 "m", hours, minutes);
-    } else {
-        snprintf(buf, buf_size, "%" PRIu32 "m %" PRIu32 "s", minutes, uptime_seconds);
-    }
-}
-
-static void make_inverted_logo(const lv_img_dsc_t * src, lv_img_dsc_t * dst, uint8_t * dst_map, size_t dst_map_size) {
-    size_t data_size = src->data_size;
-    if (data_size > dst_map_size) {
-        data_size = dst_map_size;
-    }
-
-    *dst = *src;
-    dst->data = dst_map;
-    dst->data_size = data_size;
-
-    for (size_t i = 0; i + 1 < data_size; i += 2) {
-        uint16_t pixel = src->data[i] | (src->data[i + 1] << 8);
-        uint16_t inverted_pixel = pixel == 0xffff ? 0x0000 : 0xffff;
-        dst_map[i] = inverted_pixel & 0xff;
-        dst_map[i + 1] = inverted_pixel >> 8;
-    }
-}
-
-static void init_inverted_logos(void) {
-    if (inverted_logos_ready) {
-        return;
-    }
-
-    make_inverted_logo(&bitaxe_logo, &bitaxe_logo_inverted, bitaxe_logo_inverted_map, sizeof(bitaxe_logo_inverted_map));
-    make_inverted_logo(&osmu_logo, &osmu_logo_inverted, osmu_logo_inverted_map, sizeof(osmu_logo_inverted_map));
-    lv_image_cache_drop(&bitaxe_logo);
-    lv_image_cache_drop(&osmu_logo);
-    lv_image_cache_drop(&bitaxe_logo_inverted);
-    lv_image_cache_drop(&osmu_logo_inverted);
-    inverted_logos_ready = true;
-}
-
-static const lv_img_dsc_t * get_bitaxe_logo_src(void) {
-    if (is_large_display()) {
-        init_inverted_logos();
-        return &bitaxe_logo_inverted;
-    }
-
-    return &bitaxe_logo;
-}
-
-static const lv_img_dsc_t * get_osmu_logo_src(void) {
-    if (is_large_display()) {
-        init_inverted_logos();
-        return &osmu_logo_inverted;
-    }
-
-    return &osmu_logo;
-}
 
 static lv_obj_t * create_flex_screen(int expected_lines) {
     lv_obj_t * scr = lv_obj_create(NULL);
@@ -264,7 +178,7 @@ static lv_obj_t * create_scr_self_test() {
     lv_obj_t * scr = create_flex_screen(4);
 
     lv_obj_t *label1 = lv_label_create(scr);
-    lv_label_set_text(label1, "BITAXE SELF-TEST");
+    lv_label_set_text(label1, "HONEY BADGER Z1 SELF-TEST");
 
     self_test_message_label = lv_label_create(scr);
     self_test_result_label = lv_label_create(scr);
@@ -393,38 +307,18 @@ static lv_obj_t * create_scr_connection(const char * ssid, const char * ap_ssid)
     return scr;
 }
 
-static lv_obj_t * create_scr_bitaxe_logo(const char * name, const char * board_version) {
+static lv_obj_t * create_scr_honey_badger_logo(void) {
     lv_obj_t * scr = lv_obj_create(NULL);
-    apply_screen_padding(scr);
-
-    if (is_large_display()) {
-        lv_obj_t *img = lv_img_create(scr);
-        lv_img_set_src(img, &bitaxe_logo_large);
-        lv_obj_align(img, LV_ALIGN_CENTER, -42, -8);
-    } else {
-        lv_obj_t *img = lv_img_create(scr);
-        lv_img_set_src(img, get_bitaxe_logo_src());
-        lv_obj_align(img, LV_ALIGN_CENTER, 0, 1);
-    }
-
-    lv_obj_t *label1 = lv_label_create(scr);
-    lv_label_set_text(label1, name);
-    lv_obj_align(label1, LV_ALIGN_RIGHT_MID, -8, is_large_display() ? -18 : -12);
-
-    lv_obj_t *label2 = lv_label_create(scr);
-    lv_label_set_text(label2, board_version);
-    lv_obj_align(label2, LV_ALIGN_RIGHT_MID, -8, is_large_display() ? 2 : -4);
-
-    return scr;
-}
-
-static lv_obj_t * create_scr_osmu_logo() {
-    lv_obj_t * scr = lv_obj_create(NULL);
-    apply_screen_padding(scr);
+    lv_obj_set_style_pad_all(scr, 0, LV_PART_MAIN);
 
     lv_obj_t *img = lv_img_create(scr);
-    lv_img_set_src(img, get_osmu_logo_src());
-    lv_obj_align(img, LV_ALIGN_CENTER, 0, 0);
+    lv_img_set_src(img, &honey_badger_logo);
+    lv_obj_align(img, LV_ALIGN_LEFT_MID, 6, 0);
+
+    lv_obj_t *label1 = lv_label_create(scr);
+    lv_label_set_text(label1, "HONEY BADGER Z1");
+    lv_obj_set_style_text_font(label1, &ui_font_OpenSansBold14, LV_PART_MAIN);
+    lv_obj_align(label1, LV_ALIGN_RIGHT_MID, -12, 0);
 
     return scr;
 }
@@ -455,22 +349,20 @@ static lv_obj_t * create_scr_stats() {
         lv_obj_remove_flag(scr, LV_OBJ_FLAG_SCROLLABLE);
 
         lv_obj_t * bg = lv_img_create(scr);
-        lv_img_set_src(bg, &bitaxe_background);
+        lv_img_set_src(bg, &honey_badger_background);
         lv_obj_align(bg, LV_ALIGN_CENTER, 0, 0);
         lv_obj_move_background(bg);
 
-        stats_logo_label = create_positioned_label(scr, 15, 31, 105, 42, &ui_font_AngelWish40, "HB Z1", LV_TEXT_ALIGN_LEFT);
-        stats_ip_label = create_positioned_label(scr, 94, 1, 100, 13, &ui_font_OpenSansBold13, "--", LV_TEXT_ALIGN_CENTER);
-        stats_hashrate_label = create_positioned_label(scr, 15, 126, 98, 36, &ui_font_DigitalNumbers28, "--", LV_TEXT_ALIGN_RIGHT);
-        stats_difficulty_label = create_positioned_label(scr, 34, 99, 84, 15, &ui_font_OpenSansBold14, "--", LV_TEXT_ALIGN_LEFT);
-        stats_fan_rpm_label = create_positioned_label(scr, 152, 70, 56, 13, &ui_font_OpenSansBold13, "--", LV_TEXT_ALIGN_CENTER);
-        stats_temp_label = create_positioned_label(scr, 136, 101, 45, 15, &ui_font_OpenSansBold14, "--", LV_TEXT_ALIGN_RIGHT);
-        stats_vin_label = create_positioned_label(scr, 234, 43, 70, 15, &ui_font_OpenSansBold14, "--", LV_TEXT_ALIGN_LEFT);
-        stats_vcore_label = create_positioned_label(scr, 234, 65, 70, 15, &ui_font_OpenSansBold14, "--", LV_TEXT_ALIGN_LEFT);
-        stats_current_label = create_positioned_label(scr, 234, 87, 70, 15, &ui_font_OpenSansBold14, "--", LV_TEXT_ALIGN_LEFT);
-        stats_power_label = create_positioned_label(scr, 234, 109, 70, 15, &ui_font_OpenSansBold14, "--", LV_TEXT_ALIGN_LEFT);
-        stats_efficiency_label = create_positioned_label(scr, 217, 136, 60, 20, &ui_font_DigitalNumbers16, "--", LV_TEXT_ALIGN_RIGHT);
-        stats_uptime_label = create_positioned_label(scr, 20, 78, 110, 13, &ui_font_OpenSansBold13, "--", LV_TEXT_ALIGN_RIGHT);
+        /* Approved Honey Badger Z1 layout: static title, labels, badge and
+         * KSol/s are part of the background image. Only live values are labels. */
+        stats_hashrate_label = create_positioned_label(scr, 140, 47, 164, 36, &ui_font_DigitalNumbers28, "--", LV_TEXT_ALIGN_RIGHT);
+        lv_obj_set_style_text_color(stats_hashrate_label, lv_color_hex(0x9EFF00), LV_PART_MAIN);
+        stats_difficulty_label = create_positioned_label(scr, 140, 143, 44, 16, &ui_font_OpenSansBold14, "--", LV_TEXT_ALIGN_LEFT);
+        lv_obj_set_style_text_color(stats_difficulty_label, lv_color_black(), LV_PART_MAIN);
+        stats_temp_label = create_positioned_label(scr, 186, 143, 54, 16, &ui_font_OpenSansBold14, "--", LV_TEXT_ALIGN_CENTER);
+        lv_obj_set_style_text_color(stats_temp_label, lv_color_black(), LV_PART_MAIN);
+        stats_vr_temp_label = create_positioned_label(scr, 242, 143, 62, 16, &ui_font_OpenSansBold14, "--", LV_TEXT_ALIGN_RIGHT);
+        lv_obj_set_style_text_color(stats_vr_temp_label, lv_color_black(), LV_PART_MAIN);
 
         return scr;
     }
@@ -560,7 +452,7 @@ static bool screen_show(screen_t screen)
 
         is_valid = lv_obj_is_valid(scr);
         if (is_valid) {
-            bool auto_del = current_screen == SCR_BITAXE_LOGO || current_screen == SCR_OSMU_LOGO;
+            bool auto_del = current_screen == SCR_HONEY_BADGER_LOGO || current_screen == SCR_HONEY_BADGER_LOGO_ALT;
             if (use_stats_background() && screen == SCR_STATS) {
                 lv_screen_load(scr);
             } else {
@@ -577,18 +469,25 @@ static bool screen_show(screen_t screen)
     return is_valid;
 }
 
+static void format_temp_label(lv_obj_t * label, float temp)
+{
+    if (temp > 0) {
+        lv_label_set_text_fmt(label, "%.1fC", temp);
+    } else {
+        lv_label_set_text(label, "--");
+    }
+}
+
 static void update_stats_background_labels(SystemModule * module, PowerManagementModule * power_management)
 {
     if (!use_stats_background()) {
         return;
     }
 
-    lv_label_set_text_fmt(stats_hashrate_label, "%.0f", module->current_hashrate);
-
-    if (module->ip_addr_str[0] != '\0') {
-        lv_label_set_text(stats_ip_label, module->ip_addr_str);
+    if (module->current_hashrate >= 100.0f) {
+        lv_label_set_text_fmt(stats_hashrate_label, "%.0f", module->current_hashrate);
     } else {
-        lv_label_set_text(stats_ip_label, "--");
+        lv_label_set_text_fmt(stats_hashrate_label, "%.1f", module->current_hashrate);
     }
 
     if (module->best_session_diff_string[0] != '\0') {
@@ -597,55 +496,11 @@ static void update_stats_background_labels(SystemModule * module, PowerManagemen
         lv_label_set_text(stats_difficulty_label, "--");
     }
 
-    char uptime[24];
-    format_compact_uptime(uptime, sizeof(uptime), module->start_time_us);
-    lv_label_set_text(stats_uptime_label, uptime);
-
-    if (power_management->fan_rpm > 0) {
-        lv_label_set_text_fmt(stats_fan_rpm_label, "%u", power_management->fan_rpm);
-    } else {
-        lv_label_set_text(stats_fan_rpm_label, "--");
-    }
-
     float temp = power_management->chip_temp2_avg > power_management->chip_temp_avg
         ? power_management->chip_temp2_avg
         : power_management->chip_temp_avg;
-    if (temp > 0) {
-        lv_label_set_text_fmt(stats_temp_label, "%.0f", temp);
-    } else {
-        lv_label_set_text(stats_temp_label, "--");
-    }
-
-    if (power_management->voltage > 0) {
-        lv_label_set_text_fmt(stats_vin_label, "%.1fV", power_management->voltage / 1000.0f);
-    } else {
-        lv_label_set_text(stats_vin_label, "--");
-    }
-
-    if (power_management->core_voltage > 0) {
-        lv_label_set_text_fmt(stats_vcore_label, "%.2fV", power_management->core_voltage / 1000.0f);
-    } else {
-        lv_label_set_text(stats_vcore_label, "--");
-    }
-
-    if (power_management->current > 0) {
-        lv_label_set_text_fmt(stats_current_label, "%.1fA", power_management->current / 1000.0f);
-    } else {
-        lv_label_set_text(stats_current_label, "--");
-    }
-
-    if (power_management->power > 0) {
-        lv_label_set_text_fmt(stats_power_label, "%.1fW", power_management->power);
-    } else {
-        lv_label_set_text(stats_power_label, "--");
-    }
-
-    if (power_management->power > 0 && module->current_hashrate > 0) {
-        float efficiency = power_management->power / (module->current_hashrate / 1000.0f);
-        lv_label_set_text_fmt(stats_efficiency_label, "%.1f", efficiency);
-    } else {
-        lv_label_set_text(stats_efficiency_label, "--");
-    }
+    format_temp_label(stats_temp_label, temp);
+    format_temp_label(stats_vr_temp_label, power_management->vr_temp);
 }
 
 void screen_next()
@@ -979,8 +834,8 @@ esp_err_t screen_start(GlobalState * global_state)
             screens[SCR_WELCOME] = create_scr_welcome(SYSTEM_MODULE->ap_ssid);
             screens[SCR_FIRMWARE] = create_scr_firmware();
             screens[SCR_CONNECTION] = create_scr_connection(SYSTEM_MODULE->ssid, SYSTEM_MODULE->ap_ssid);
-            screens[SCR_BITAXE_LOGO] = create_scr_bitaxe_logo(GLOBAL_STATE->DEVICE_CONFIG.family.name, GLOBAL_STATE->DEVICE_CONFIG.board_version);
-            screens[SCR_OSMU_LOGO] = create_scr_osmu_logo();
+            screens[SCR_HONEY_BADGER_LOGO] = create_scr_honey_badger_logo();
+            screens[SCR_HONEY_BADGER_LOGO_ALT] = create_scr_honey_badger_logo();
             screens[SCR_URLS] = create_scr_urls();
             screens[SCR_STATS] = create_scr_stats();
             screens[SCR_MINING] = create_scr_mining();

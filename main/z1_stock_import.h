@@ -10,6 +10,7 @@ extern "C" {
 #endif
 
 #define Z1_STOCK_IMPORT_MARKER_KEY      "hb_migrated"
+#define Z1_STOCK_ROT_FIX_MARKER_KEY     "hb_rot_fix"
 #define Z1_STOCK_IMPORT_JSON_KEY        "json_cfg"
 #define Z1_STOCK_IMPORT_MAX_BLOB_BYTES  16384u
 
@@ -78,6 +79,7 @@ typedef enum {
 
 typedef struct {
     bool (*get_u8)(void *ctx, const char *key, uint8_t *out);
+    bool (*get_u16)(void *ctx, const char *key, uint16_t *out);
     bool (*set_u8)(void *ctx, const char *key, uint8_t val);
     bool (*set_u16)(void *ctx, const char *key, uint16_t val);
     bool (*set_u64)(void *ctx, const char *key, uint64_t val);
@@ -94,6 +96,15 @@ bool z1_stock_import_format_pool_json(const z1_stock_pool_t *pool, char *out, si
 z1_stock_import_result_t z1_stock_import_run(const z1_stock_nvs_ops_t *ops,
                                              void *ctx,
                                              size_t *out_imported_count);
+
+/* Stock flipscreen=1 is the upright orientation on the Z1 Mini panel, which is
+ * our base orientation (rotation 0). flipscreen=0 is the 180 degree flip. */
+uint16_t z1_stock_rotation_from_flip(bool flip_screen);
+
+/* One-time correction for devices migrated by the earlier import, which stored
+ * rotation 180 for stock flipscreen=1. Only a stored 180 is rewritten to 0;
+ * other values are left alone. Runs once, then sets hb_rot_fix. */
+bool z1_stock_rotation_fix_run(const z1_stock_nvs_ops_t *ops, void *ctx);
 
 #ifdef __cplusplus
 }

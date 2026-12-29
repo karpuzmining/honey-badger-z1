@@ -712,7 +712,7 @@ z1_stock_import_result_t z1_stock_import_run(const z1_stock_nvs_ops_t *ops,
         if (ops->set_u16(ctx, "invertscreen", cfg->invert_screen ? 1u : 0u)) imported++;
     }
     if (cfg->has_flip_screen) {
-        if (ops->set_u16(ctx, "rotation", cfg->flip_screen ? 180u : 0u)) imported++;
+        if (ops->set_u16(ctx, "rotation", z1_stock_rotation_from_flip(cfg->flip_screen))) imported++;
     }
     if (cfg->has_swarm_config) {
         if (ops->set_str(ctx, "swarmconfig", cfg->swarm_config)) imported++;
@@ -733,7 +733,10 @@ z1_stock_import_result_t z1_stock_import_run(const z1_stock_nvs_ops_t *ops,
         return Z1_STOCK_IMPORT_IO_ERROR;
     }
 
-    if (!ops->set_u8(ctx, Z1_STOCK_IMPORT_MARKER_KEY, 1u) || !ops->commit(ctx)) {
+    /* The corrected rotation mapping was used, so the one-time rotation fix
+     * must not touch this freshly imported value. */
+    if (!ops->set_u8(ctx, Z1_STOCK_IMPORT_MARKER_KEY, 1u) ||
+        !ops->set_u8(ctx, Z1_STOCK_ROT_FIX_MARKER_KEY, 1u) || !ops->commit(ctx)) {
         return Z1_STOCK_IMPORT_IO_ERROR;
     }
 
@@ -741,4 +744,36 @@ z1_stock_import_result_t z1_stock_import_run(const z1_stock_nvs_ops_t *ops,
         *out_imported_count = imported;
     }
     return Z1_STOCK_IMPORT_OK;
+}
+
+uint16_t z1_stock_rotation_from_flip(bool flip_screen)
+{
+    return flip_screen ? 0u : 180u;
+}
+
+bool z1_stock_rotation_fix_run(const z1_stock_nvs_ops_t *ops, void *ctx)
+{
+    if (!ops || !ops->get_u8 || !ops->get_u16 || !ops->set_u8 || !ops->set_u16 || !ops->commit) {
+        return false;
+    }
+
+    uint8_t fixed = 0;
+    if (ops->get_u8(ctx, Z1_STOCK_ROT_FIX_MARKER_KEY, &fixed) && fixed != 0) {
+        return true;
+    }
+
+    uint8_t migrated = 0;
+    if (ops->get_u8(ctx, Z1_STOCK_IMPORT_MARKER_KEY, &migrated) && migrated != 0) {
+        uint16_t rotation = 0;
+        if (ops->get_u16(ctx, "rotation", &rotation) && rotation == 180u) {
+            if (!ops->set_u16(ctx, "rotation", 0u)) {
+                return false;
+            }
+        }
+    }
+
+    if (!ops->set_u8(ctx, Z1_STOCK_ROT_FIX_MARKER_KEY, 1u)) {
+        return false;
+    }
+    return ops->commit(ctx);
 }

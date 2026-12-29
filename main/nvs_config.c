@@ -476,6 +476,11 @@ static bool z1_nvs_get_u8_cb(void *ctx, const char *key, uint8_t *out)
     return nvs_get_u8(*(nvs_handle_t *)ctx, key, out) == ESP_OK;
 }
 
+static bool z1_nvs_get_u16_cb(void *ctx, const char *key, uint16_t *out)
+{
+    return nvs_get_u16(*(nvs_handle_t *)ctx, key, out) == ESP_OK;
+}
+
 static bool z1_nvs_set_u8_cb(void *ctx, const char *key, uint8_t val)
 {
     return nvs_set_u8(*(nvs_handle_t *)ctx, key, val) == ESP_OK;
@@ -514,6 +519,7 @@ static void z1_maybe_import_stock_config(nvs_handle_t nvs_h)
 
     const z1_stock_nvs_ops_t ops = {
         .get_u8 = z1_nvs_get_u8_cb,
+        .get_u16 = z1_nvs_get_u16_cb,
         .set_u8 = z1_nvs_set_u8_cb,
         .set_u16 = z1_nvs_set_u16_cb,
         .set_u64 = z1_nvs_set_u64_cb,
@@ -530,6 +536,10 @@ static void z1_maybe_import_stock_config(nvs_handle_t nvs_h)
         ESP_LOGW(TAG, "stock config parse failed; skipping import");
     } else if (res == Z1_STOCK_IMPORT_IO_ERROR) {
         ESP_LOGW(TAG, "stock config import NVS I/O error");
+    }
+
+    if (!z1_stock_rotation_fix_run(&ops, &nvs_h)) {
+        ESP_LOGW(TAG, "display rotation correction NVS I/O error");
     }
 }
 
