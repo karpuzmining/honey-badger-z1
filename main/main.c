@@ -302,6 +302,13 @@ void app_main(void)
             self_test_show_message(&GLOBAL_STATE, GLOBAL_STATE.SYSTEM_MODULE.asic_status);
             system_init_ret = ESP_FAIL;
         } else if (GLOBAL_STATE.DEVICE_CONFIG.family.id == Z1MINI) {
+            /* A reboot ends the previous safe-mode episode. Clear a persisted
+             * overheat flag so the screen and fan do not stay in overheat state. */
+            if (nvs_config_get_bool(NVS_CONFIG_OVERHEAT_MODE)) {
+                ESP_LOGW(TAG, "Clearing persisted overheat mode from the previous run");
+                nvs_config_set_bool(NVS_CONFIG_OVERHEAT_MODE, false);
+                GLOBAL_STATE.SYSTEM_MODULE.overheat_mode = false;
+            }
             if (xTaskCreateWithCaps(zcash_mining_task, "zcash_miner", 16384, (void *) &GLOBAL_STATE, 16, NULL, MALLOC_CAP_SPIRAM) != pdPASS) {
                 ESP_LOGE(TAG, "Error creating zcash miner task");
             }
