@@ -10,6 +10,7 @@
 #include "soc/uart_struct.h"
 
 #include "serial.h"
+#include "serial_init_policy.h"
 #include "utils.h"
 
 #define ECHO_TEST_TXD (17)
@@ -34,6 +35,17 @@ esp_err_t SERIAL_init(void)
     ESP_ERROR_CHECK_WITHOUT_ABORT(uart_param_config(UART_NUM_1, &uart_config));
     // Set UART1 pins(TX: IO17, RX: I018)
     ESP_ERROR_CHECK_WITHOUT_ABORT(uart_set_pin(UART_NUM_1, ECHO_TEST_TXD, ECHO_TEST_RXD, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE));
+
+    // Recovery re-runs ASIC init while the UART driver is still installed.
+    // Reinstalling fails with "UART driver already installed", so reuse it and
+    // return the port to the 115200 detection baud.
+    if (serial_uart_init_action(uart_is_driver_installed(UART_NUM_1)) == SERIAL_UART_REUSE_RESET_BAUD) {
+        ESP_LOGI(TAG, "UART driver already installed, reusing it at %d baud", UART_FREQ);
+        ESP_ERROR_CHECK_WITHOUT_ABORT(uart_wait_tx_done(UART_NUM_1, 1000 / portTICK_PERIOD_MS));
+        ESP_ERROR_CHECK_WITHOUT_ABORT(uart_set_baudrate(UART_NUM_1, UART_FREQ));
+        uart_flush(UART_NUM_1);
+        return ESP_OK;
+    }
 
     // Install UART driver (we don't need an event queue here)
     // tx buffer 0 so the tx time doesn't overlap with the job wait time

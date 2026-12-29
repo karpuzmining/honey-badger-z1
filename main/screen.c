@@ -587,6 +587,15 @@ static void screen_update_cb(lv_timer_t * timer)
         return;
     }
 
+    if (module->overheat_mode && !GLOBAL_STATE->ASIC_initalized &&
+        (module->asic_status == NULL || strcmp(module->asic_status, "Overheat recovery failed") != 0)) {
+        if (strcmp(module->ip_addr_str, lv_label_get_text(overheat_ip_addr_label)) != 0) {
+            lv_label_set_text(overheat_ip_addr_label, module->ip_addr_str);
+        }
+        screen_show(SCR_OVERHEAT);
+        return;
+    }
+
     if (module->asic_status) {
         lv_label_set_text(asic_status_label, module->asic_status);
 

@@ -6,8 +6,16 @@
 #include "freertos/task.h"
 #include "global_state.h"
 #include "serial.h"
+#include "bm1746_tmp451.h"
+#include "esp_timer.h"
 
 static const char * TAG = "bm1746";
+static const char * s_init_failure = NULL;
+
+const char * BM1746_last_init_failure(void)
+{
+    return s_init_failure;
+}
 
 static bm1746_stream_parser_t s_parser;
 static bool s_parser_ready = false;
@@ -163,12 +171,18 @@ static bool bm1746_program_pll(uint16_t mhz)
 
 uint8_t BM1746_init(GlobalState * GLOBAL_STATE)
 {
+    s_init_failure = NULL;
+    BM1746_tmp451_reset_cache();
     ensure_parser_init();
+    bm1746_stream_parser_init(&s_parser);
 
     if (SERIAL_init() != ESP_OK) {
         ESP_LOGE(TAG, "BM1746 UART init failed");
+        s_init_failure = "BM1746 UART init failed";
         return 0;
     }
+    /* Chip returns to 115200 after reset; detect_and_switch_baud raises it again. */
+    (void)SERIAL_set_baud(BM1746_BAUD_SLOW);
 
 #ifndef CONFIG_HONEY_BADGER_Z1_ENABLE_MINING
     (void)GLOBAL_STATE;
@@ -196,11 +210,13 @@ uint8_t BM1746_init(GlobalState * GLOBAL_STATE)
     uint32_t pll_check = 0;
     if (!bm1746_pll_reg_for_freq(target_mhz, &pll_check)) {
         ESP_LOGE(TAG, "%u MHz not in BM1746 PLL range, reject init", (unsigned)target_mhz);
+        s_init_failure = "BM1746 frequency not supported";
         return 0;
     }
 
     if (!bm1746_detect_and_switch_baud()) {
         ESP_LOGE(TAG, "BM1746 chip ID 0x1746 not detected at slow or fast baud");
+        s_init_failure = "BM1746 not detected";
         return 0;
     }
 
@@ -217,6 +233,7 @@ uint8_t BM1746_init(GlobalState * GLOBAL_STATE)
     bm1746_probe_ctx_t probe;
     if (!bm1746_probe_reg(true, 0x00u, BM1746_REG_CHIP_ID, 300u, &probe) || !probe.chip_id_seen) {
         ESP_LOGE(TAG, "BM1746 did not respond to chip-ID read after address assignment");
+        s_init_failure = "BM1746 not detected";
         return 0;
     }
 
@@ -229,6 +246,7 @@ uint8_t BM1746_init(GlobalState * GLOBAL_STATE)
 
     if (!bm1746_program_pll(target_mhz)) {
         ESP_LOGE(TAG, "BM1746 PLL programming failed");
+        s_init_failure = "BM1746 PLL init failed";
         return 0;
     }
 
@@ -264,8 +282,28 @@ bool BM1746_send_zcash_header(uint8_t job_id, const uint8_t header140[BM1746_WOR
 #endif
 }
 
-static volatile float s_tmp451_remote_c = -1.0f;
-static volatile float s_tmp451_local_c = -1.0f;
+typedef struct {
+    bool have_high;
+    uint8_t high;
+    bool valid;
+    float temp_c;
+    int64_t updated_us;
+} bm1746_tmp451_channel_t;
+
+static bm1746_tmp451_channel_t s_tmp451_remote;
+static bm1746_tmp451_channel_t s_tmp451_local;
+static volatile bool s_tmp451_extended = true; /* stock init writes config 0x09 = 0x04 (RANGE) */
+static volatile bool s_tmp451_remote_open = false;
+static volatile uint8_t s_tmp451_pending_reg = 0xFFu;
+
+#define BM1746_TMP451_STALE_US 10000000LL
+
+static void tmp451_store(bm1746_tmp451_channel_t * ch, uint8_t high, uint8_t low)
+{
+    ch->temp_c = bm1746_tmp451_convert(high, low, s_tmp451_extended);
+    ch->valid = true;
+    ch->updated_us = esp_timer_get_time();
+}
 
 static void on_runtime_short_resp(const bm1746_short_resp_t * resp, void * ctx)
 {
@@ -273,12 +311,40 @@ static void on_runtime_short_resp(const bm1746_short_resp_t * resp, void * ctx)
     if (resp == NULL || resp->reg != BM1746_REG_I2C_CTRL) {
         return;
     }
-    uint8_t echoed_reg = (uint8_t)((resp->value >> 8) & 0xFFu);
-    int8_t temp_c = (int8_t)(resp->value & 0xFFu);
-    if (echoed_reg == BM1746_TMP451_REG_REMOTE_TEMP) {
-        s_tmp451_remote_c = (float)temp_c;
-    } else if (echoed_reg == BM1746_TMP451_REG_LOCAL_TEMP) {
-        s_tmp451_local_c = (float)temp_c;
+    uint8_t pending = s_tmp451_pending_reg;
+    uint8_t data = 0;
+    if (pending == 0xFFu || !bm1746_tmp451_decode_reply(resp->value, pending, &data)) {
+        return;
+    }
+    s_tmp451_pending_reg = 0xFFu;
+
+    switch (pending) {
+    case BM1746_TMP451_REG_CONFIG:
+        s_tmp451_extended = (data & BM1746_TMP451_CONFIG_RANGE_BIT) != 0u;
+        break;
+    case BM1746_TMP451_REG_STATUS:
+        s_tmp451_remote_open = (data & BM1746_TMP451_STATUS_OPEN_BIT) != 0u;
+        break;
+    case BM1746_TMP451_REG_REMOTE_HI:
+        s_tmp451_remote.high = data;
+        s_tmp451_remote.have_high = true;
+        break;
+    case BM1746_TMP451_REG_REMOTE_LO:
+        if (s_tmp451_remote.have_high) {
+            tmp451_store(&s_tmp451_remote, s_tmp451_remote.high, data);
+        }
+        break;
+    case BM1746_TMP451_REG_LOCAL_HI:
+        s_tmp451_local.high = data;
+        s_tmp451_local.have_high = true;
+        break;
+    case BM1746_TMP451_REG_LOCAL_LO:
+        if (s_tmp451_local.have_high) {
+            tmp451_store(&s_tmp451_local, s_tmp451_local.high, data);
+        }
+        break;
+    default:
+        break;
     }
 }
 
@@ -301,7 +367,9 @@ bool BM1746_request_tmp451_read(uint8_t tmp_reg)
     return false;
 #else
     uint32_t req = bm1746_pack_i2c_misc_ctrl(BM1746_TMP451_I2C_ADDR, tmp_reg, false, 0u);
+    s_tmp451_pending_reg = tmp_reg;
     if (!bm1746_tx_write_reg(false, 0x00u, BM1746_REG_I2C_CTRL, req)) {
+        s_tmp451_pending_reg = 0xFFu;
         return false;
     }
     vTaskDelay(pdMS_TO_TICKS(20));
@@ -309,14 +377,40 @@ bool BM1746_request_tmp451_read(uint8_t tmp_reg)
 #endif
 }
 
-float BM1746_get_cached_chip_temp(void)
+static float tmp451_channel_temp(const bm1746_tmp451_channel_t * ch)
 {
-    return s_tmp451_remote_c;
+    if (!ch->valid) {
+        return -1.0f;
+    }
+    if ((esp_timer_get_time() - ch->updated_us) > BM1746_TMP451_STALE_US) {
+        return -1.0f;
+    }
+    return ch->temp_c;
 }
 
+/* Remote diode temperature (stock ASIC temperature, object offset 76). */
+float BM1746_get_cached_chip_temp(void)
+{
+    if (s_tmp451_remote_open) {
+        return -1.0f;
+    }
+    return tmp451_channel_temp(&s_tmp451_remote);
+}
+
+/* Local TMP451 temperature (stock object offset 80). Not a second ASIC. */
 float BM1746_get_cached_board_temp(void)
 {
-    return s_tmp451_local_c;
+    return tmp451_channel_temp(&s_tmp451_local);
+}
+
+void BM1746_tmp451_reset_cache(void)
+{
+    s_tmp451_remote.valid = false;
+    s_tmp451_remote.have_high = false;
+    s_tmp451_local.valid = false;
+    s_tmp451_local.have_high = false;
+    s_tmp451_remote_open = false;
+    s_tmp451_pending_reg = 0xFFu;
 }
 
 void BM1746_send_work(GlobalState * GLOBAL_STATE, const asic_job_t * next_job)

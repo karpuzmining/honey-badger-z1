@@ -18,5 +18,6 @@ bool ISL68127_is_ready(void);
 esp_err_t ISL68127_clear_faults(void);
 esp_err_t ISL68127_set_voltage(float core_voltage);
 int16_t ISL68127_get_voltage_mv(void);
+float ISL68127_get_temperature_c(void);
 
 #endif /* ISL68127_H_ */

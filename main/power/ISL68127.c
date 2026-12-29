@@ -14,6 +14,7 @@ static const char * TAG = "ISL68127";
 #define ISL68127_CLEAR_FAULTS 0x03
 #define ISL68127_VOUT_COMMAND 0x21
 #define ISL68127_READ_VOUT 0x8B /* PMBus READ_VOUT (0x8D is READ_TEMPERATURE_1) */
+#define ISL68127_READ_TEMPERATURE_1 0x8D
 #define ISL68127_IC_DEVICE_ID 0xAD
 
 static i2c_master_dev_handle_t isl_dev_handle = NULL;
@@ -122,4 +123,22 @@ int16_t ISL68127_get_voltage_mv(void)
     }
 
     return isl68127_decode_vout(raw);
+}
+
+float ISL68127_get_temperature_c(void)
+{
+    if (!isl_ready) {
+        return -1.0f;
+    }
+    if (isl_select_page() != ESP_OK) {
+        return -1.0f;
+    }
+
+    uint8_t raw[2] = {0};
+    if (i2c_bitaxe_register_read(isl_dev_handle, ISL68127_READ_TEMPERATURE_1, raw, sizeof(raw)) != ESP_OK) {
+        return -1.0f;
+    }
+
+    /* Stock ISL68127 temperature read (0x42017a75) converts the 0x8D word as a signed 16-bit integer. */
+    return (float)isl68127_decode_vout(raw);
 }

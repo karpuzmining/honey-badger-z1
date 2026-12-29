@@ -76,6 +76,11 @@ jobs:
             -o /tmp/test_z1_stock_import tools/test_z1_stock_import.c main/z1_stock_import.c
           /tmp/test_z1_stock_import
 
+      - name: Test Z1 Mini temperature validity policy and UART init reuse
+        run: |
+          gcc -std=c11 -Wall -Wextra -Werror -I components/asic/include -I main/power -o /tmp/test_z1_temp_policy tools/test_z1_temp_policy.c components/asic/bm1746_tmp451.c main/power/z1_temp_policy.c -lm
+          /tmp/test_z1_temp_policy
+
       - name: Test ISL68127 PMBus block and voltage decoding
         run: |
           gcc -std=c11 -Wall -Wextra -Werror -I main/power \

@@ -33,6 +33,8 @@ size_t BM1746_poll_rx(bm1746_solution_cb_t on_solution, void * ctx, uint16_t tim
 bool BM1746_request_tmp451_read(uint8_t tmp_reg);
 float BM1746_get_cached_chip_temp(void);
 float BM1746_get_cached_board_temp(void);
+void BM1746_tmp451_reset_cache(void);
+const char * BM1746_last_init_failure(void);
 void BM1746_set_version_mask(uint32_t version_mask);
 int BM1746_set_max_baud(void);
 float BM1746_send_hash_frequency(float frequency);

@@ -148,7 +148,8 @@ float Thermal_get_chip_temp2(GlobalState * GLOBAL_STATE)
         return TMP1075_read_temperature(1);
     }
     if (GLOBAL_STATE->DEVICE_CONFIG.family.asic.id == BM1746) {
-        return BM1746_get_cached_board_temp();
+        /* Board 810 has one BM1746. The TMP451 local sensor is not a second ASIC. */
+        return -1;
     }
     return -1;
 }

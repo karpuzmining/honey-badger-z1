@@ -18,6 +18,7 @@
 
 #include "bm1746.h"
 #include "bm1746_protocol.h"
+#include "bm1746_tmp451.h"
 #include "equihash_verify.h"
 #include "equihash_zcash.h"
 #include "global_state.h"
@@ -33,7 +34,7 @@ static const char * TAG = "zcash_miner";
 #define ZCASH_RX_LINE_BUF_SIZE       4096u
 #define ZCASH_SUBMIT_BUF_SIZE        3584u
 #define ZCASH_WORK_ROLL_INTERVAL_US  4000000LL
-#define ZCASH_TMP451_POLL_US         2000000LL
+#define ZCASH_TMP451_POLL_US         500000LL
 #define ZCASH_HASHRATE_WINDOW_US     5000000LL
 #define ZCASH_RECONNECT_DELAY_MS     3000u
 
@@ -73,7 +74,8 @@ typedef struct {
 
     int64_t last_dispatch_us;
     int64_t last_tmp451_us;
-    bool tmp451_poll_local;
+    uint8_t tmp451_step;
+    bool asic_was_initialized;
 
     int64_t hr_window_start_us;
     uint32_t hr_window_solutions;
@@ -107,6 +109,9 @@ static bool zcash_send_line(zcash_session_t * s, const char * line, size_t len)
 static bool zcash_dispatch_current_job(zcash_session_t * s)
 {
     if (!s->subscribed || !s->authorized || !s->has_target || !s->has_job) {
+        return false;
+    }
+    if (s->gs != NULL && !s->gs->ASIC_initalized) {
         return false;
     }
     if (!zcash_stratum_validate_extranonce(s->nonce1_len, s->nonce2_len)) {
@@ -487,18 +492,37 @@ static void run_zcash_pool_session(zcash_session_t * s, uint16_t pool_idx)
 
         int64_t now_us = esp_timer_get_time();
 
-        if (s->has_job && s->has_target && s->subscribed && s->authorized &&
-            (now_us - s->last_dispatch_us) >= ZCASH_WORK_ROLL_INTERVAL_US) {
-            (void)zcash_dispatch_current_job(s);
+        if (!gs->ASIC_initalized) {
+            /* Core is off or init failed: do not send work or sensor polls. */
+            s->last_dispatch_us = now_us;
+            s->asic_was_initialized = false;
+        } else {
+            if (!s->asic_was_initialized) {
+                s->asic_was_initialized = true;
+                s->last_dispatch_us = 0;
+                s->tmp451_step = 0;
+                BM1746_tmp451_reset_cache();
+            }
+        }
+        if (gs->ASIC_initalized && (now_us - s->last_tmp451_us) >= ZCASH_TMP451_POLL_US) {
+            /* Stock TMP451 sequence: config, status, remote hi/lo, local hi/lo. */
+            static const uint8_t seq[] = {
+                BM1746_TMP451_REG_CONFIG,
+                BM1746_TMP451_REG_STATUS,
+                BM1746_TMP451_REG_REMOTE_TEMP,
+                BM1746_TMP451_REG_REMOTE_LO,
+                BM1746_TMP451_REG_LOCAL_TEMP,
+                BM1746_TMP451_REG_LOCAL_LO,
+            };
+            uint8_t reg = seq[s->tmp451_step % (sizeof(seq) / sizeof(seq[0]))];
+            s->tmp451_step = (uint8_t)((s->tmp451_step + 1u) % (sizeof(seq) / sizeof(seq[0])));
+            (void)BM1746_request_tmp451_read(reg);
+            s->last_tmp451_us = now_us;
         }
 
-        if ((now_us - s->last_tmp451_us) >= ZCASH_TMP451_POLL_US) {
-            uint8_t reg = s->tmp451_poll_local
-                ? BM1746_TMP451_REG_LOCAL_TEMP
-                : BM1746_TMP451_REG_REMOTE_TEMP;
-            (void)BM1746_request_tmp451_read(reg);
-            s->tmp451_poll_local = !s->tmp451_poll_local;
-            s->last_tmp451_us = now_us;
+        if (gs->ASIC_initalized && s->has_job && s->has_target && s->subscribed && s->authorized &&
+            (now_us - s->last_dispatch_us) >= ZCASH_WORK_ROLL_INTERVAL_US) {
+            (void)zcash_dispatch_current_job(s);
         }
 
         if ((now_us - s->hr_window_start_us) >= ZCASH_HASHRATE_WINDOW_US) {

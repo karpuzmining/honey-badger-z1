@@ -114,12 +114,14 @@ uint8_t asic_initialize(GlobalState *GLOBAL_STATE, asic_init_mode_t mode, uint32
             (void)VCORE_z1_set_buck_enable(false);
             (void)asic_hold_reset_low();
             GLOBAL_STATE->ASIC_initalized = false;
-            GLOBAL_STATE->SYSTEM_MODULE.asic_status = "BM1746 not detected";
+            const char * why = BM1746_last_init_failure();
+            GLOBAL_STATE->SYSTEM_MODULE.asic_status = (why != NULL) ? why : "BM1746 init failed";
             return 0;
         }
 
         GLOBAL_STATE->ASIC_initalized = true;
-        GLOBAL_STATE->SYSTEM_MODULE.asic_status = "BM1746 ready";
+        /* NULL keeps the normal screens; a non-NULL asic_status takes over the display. */
+        GLOBAL_STATE->SYSTEM_MODULE.asic_status = NULL;
         if (stabilization_delay_ms > 0) {
             vTaskDelay(pdMS_TO_TICKS(stabilization_delay_ms));
         }

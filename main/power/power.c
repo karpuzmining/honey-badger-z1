@@ -1,4 +1,5 @@
 #include "TPS546.h"
+#include "ISL68127.h"
 #include "INA260.h"
 
 #include "global_state.h"
@@ -43,6 +44,9 @@ float Power_get_vreg_temp(GlobalState * GLOBAL_STATE)
 {
     if (GLOBAL_STATE->DEVICE_CONFIG.TPS546) {
         return TPS546_get_temperature();
+    }
+    if (GLOBAL_STATE->DEVICE_CONFIG.ISL68127) {
+        return ISL68127_get_temperature_c();
     }
 
     return 0.0;

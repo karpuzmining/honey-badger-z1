@@ -5,6 +5,9 @@
 #include "nvs_config.h"
 #include "vcore.h"
 #include "z1_power_seq.h"
+#include "z1_temp_policy.h"
+#include "bm1746.h"
+#include "esp_timer.h"
 #include "thermal.h"
 #include "power.h"
 #include "asic.h"
@@ -44,7 +47,9 @@ static void mining_stop(GlobalState * GLOBAL_STATE)
     GLOBAL_STATE->POWER_MANAGEMENT_MODULE.frequency_value = 50;
     GLOBAL_STATE->POWER_MANAGEMENT_MODULE.expected_hashrate = 0;
 
-    ASIC_set_frequency(GLOBAL_STATE);
+    if (GLOBAL_STATE->DEVICE_CONFIG.family.id != Z1MINI) {
+        ASIC_set_frequency(GLOBAL_STATE);
+    }
 
     // Cut ASIC power and hold in reset
     VCORE_set_voltage(GLOBAL_STATE, 0.0f);
@@ -147,6 +152,9 @@ void POWER_MANAGEMENT_task(void * pvParameters)
     float last_known_asic_frequency = 0.0;
     bool is_paused = false;
     int sensor_lost_ms = 0;
+    z1_temp_policy_t z1_policy;
+    bool z1_policy_running = false;
+    bool z1_asic_was_initialized = false;
 
     while (1) {
         if (GLOBAL_STATE->SELF_TEST_MODULE.is_finished) {
@@ -159,8 +167,15 @@ void POWER_MANAGEMENT_task(void * pvParameters)
         Power_get_output(GLOBAL_STATE, &power_management->power, &power_management->current);
         power_management->core_voltage = VCORE_get_voltage_mv(GLOBAL_STATE);
 
-        power_management->chip_temp_avg = Thermal_get_chip_temp(GLOBAL_STATE);
-        power_management->chip_temp2_avg = Thermal_get_chip_temp2(GLOBAL_STATE);
+        if (GLOBAL_STATE->DEVICE_CONFIG.family.id == Z1MINI) {
+            float remote_c = Thermal_get_chip_temp(GLOBAL_STATE);
+            float local_c = GLOBAL_STATE->ASIC_initalized ? BM1746_get_cached_board_temp() : -1.0f;
+            power_management->chip_temp_avg = z1_temp_select_asic(remote_c, true, local_c, true);
+            power_management->chip_temp2_avg = -1.0f;
+        } else {
+            power_management->chip_temp_avg = Thermal_get_chip_temp(GLOBAL_STATE);
+            power_management->chip_temp2_avg = Thermal_get_chip_temp2(GLOBAL_STATE);
+        }
 
         power_management->vr_temp = Power_get_vreg_temp(GLOBAL_STATE);
         // User pause, hardware fault, or all pools unreachable
@@ -179,7 +194,8 @@ void POWER_MANAGEMENT_task(void * pvParameters)
             continue;
         }
 
-        if (GLOBAL_STATE->ASIC_initalized && !GLOBAL_STATE->SELF_TEST_MODULE.is_active && power_management->chip_temp_avg < 0) {
+        if (GLOBAL_STATE->DEVICE_CONFIG.family.id != Z1MINI &&
+            GLOBAL_STATE->ASIC_initalized && !GLOBAL_STATE->SELF_TEST_MODULE.is_active && power_management->chip_temp_avg < 0) {
             sensor_lost_ms += POLL_RATE;
             if (sensor_lost_ms >= SENSOR_LOSS_MS) {
                 ESP_LOGE(TAG, "ASIC temperature sensor not responding for %d ms, stopping", sensor_lost_ms);
@@ -193,12 +209,48 @@ void POWER_MANAGEMENT_task(void * pvParameters)
             sensor_lost_ms = 0;
         }
 
+        bool z1_board = GLOBAL_STATE->DEVICE_CONFIG.family.id == Z1MINI;
+        z1_temp_action_t z1_action = Z1_TEMP_ACTION_NONE;
+        if (z1_board) {
+            uint32_t now_ms = (uint32_t)(esp_timer_get_time() / 1000);
+            if (GLOBAL_STATE->ASIC_initalized && !z1_asic_was_initialized) {
+                z1_temp_policy_reset(&z1_policy, now_ms);
+                z1_policy_running = true;
+            }
+            z1_asic_was_initialized = GLOBAL_STATE->ASIC_initalized;
+            if (GLOBAL_STATE->ASIC_initalized && z1_policy_running && !GLOBAL_STATE->SELF_TEST_MODULE.is_active) {
+                z1_action = z1_temp_policy_update(&z1_policy, now_ms,
+                                                  power_management->chip_temp_avg,
+                                                  power_management->vr_temp);
+            }
+            if (z1_action == Z1_TEMP_ACTION_SENSOR_FAILSAFE) {
+                ESP_LOGE(TAG, "ASIC temperature unknown for %u ms after startup grace, stopping",
+                         (unsigned)Z1_TEMP_UNKNOWN_FAILSAFE_MS);
+                sys_module->asic_status = "Temp sensor fault";
+                sys_module->hardware_fault = true;
+                snprintf(sys_module->hardware_fault_msg, sizeof(sys_module->hardware_fault_msg),
+                         "ASIC temperature sensor not responding");
+                mining_stop(GLOBAL_STATE);
+                vTaskDelay(POLL_RATE / portTICK_PERIOD_MS);
+                continue;
+            }
+        }
+
         bool asic_overheat =
             power_management->chip_temp_avg > THROTTLE_TEMP
-            || power_management->chip_temp2_avg > THROTTLE_TEMP;
+            || (!z1_board && power_management->chip_temp2_avg > THROTTLE_TEMP);
+        if (z1_board) {
+            asic_overheat = (z1_action == Z1_TEMP_ACTION_OVERHEAT) &&
+                            z1_temp_is_valid(power_management->chip_temp_avg);
+            if (z1_action == Z1_TEMP_ACTION_OVERHEAT &&
+                z1_temp_is_valid(power_management->vr_temp) &&
+                power_management->vr_temp > Z1_TEMP_VR_OVERHEAT_C) {
+                asic_overheat = true;
+            }
+        }
 
         if ((power_management->vr_temp > TPS546_THROTTLE_TEMP || asic_overheat) && (power_management->frequency_value > 50 || power_management->voltage > 1000)) {
-            if (power_management->chip_temp2_avg > 0) {
+            if (!z1_board && power_management->chip_temp2_avg > 0) {
                 ESP_LOGE(TAG, "OVERHEAT! VR: %fC ASIC1: %fC ASIC2: %fC", power_management->vr_temp, power_management->chip_temp_avg, power_management->chip_temp2_avg);
             } else {
                 ESP_LOGE(TAG, "OVERHEAT! VR: %fC ASIC: %fC", power_management->vr_temp, power_management->chip_temp_avg);
@@ -217,6 +269,9 @@ void POWER_MANAGEMENT_task(void * pvParameters)
             // For 600-series boards that use ASIC thermal diode, we rely on VR temp and fixed cooling time
             // For boards with EMC internal temp sensor, readings remain valid
             bool asic_temp_valid = GLOBAL_STATE->DEVICE_CONFIG.emc_internal_temp;
+            if (z1_board) {
+                sys_module->asic_status = NULL;
+            }
             int cooling_cycles = 0;
             const int MIN_COOLING_CYCLES = 6; // Minimum 30 seconds cooling
             
@@ -264,6 +319,15 @@ void POWER_MANAGEMENT_task(void * pvParameters)
                      reduced_voltage, last_known_asic_voltage, reduced_asic_frequency, last_known_asic_frequency);
 
             uint8_t chip_count = mining_start(GLOBAL_STATE);
+
+            if (z1_board && chip_count == 0) {
+                const char * why = GLOBAL_STATE->SYSTEM_MODULE.asic_status;
+                ESP_LOGE(TAG, "Overheat recovery failed: %s", why != NULL ? why : "BM1746 init failed");
+                /* Recovery did not start, so restore the settings saved before the overheat. */
+                nvs_config_set_u16(NVS_CONFIG_ASIC_VOLTAGE, last_known_asic_voltage);
+                nvs_config_set_float(NVS_CONFIG_ASIC_FREQUENCY, last_known_asic_frequency);
+                GLOBAL_STATE->SYSTEM_MODULE.asic_status = "Overheat recovery failed";
+            }
 
             if (chip_count > 0) {
                 // Frequency reduction will now be applied by normal power management loop
