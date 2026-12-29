@@ -370,7 +370,8 @@ static void test_stock_defaults_once(void)
     assert(find_kv(&nvs, "asicvoltage", false)->u16 == 880);
     assert(strcmp(find_kv(&nvs, "asicfrequency_f", false)->str, "850") == 0);
     assert(find_kv(&nvs, "asicfrequency", false)->u16 == 850);
-    assert(find_kv(&nvs, "autofanspeed", false)->u8 == 0);
+    assert(find_kv(&nvs, "autofanspeed", false)->type == KV_U16);
+    assert(find_kv(&nvs, "autofanspeed", false)->u16 == 0);
     assert(find_kv(&nvs, "manualfanspeed", false)->u16 == 100);
     assert(find_kv(&nvs, "minfanspeed", false)->u16 == 80);
     assert(strcmp(find_kv(&nvs, "wifissid", false)->str, "KeepMe") == 0);

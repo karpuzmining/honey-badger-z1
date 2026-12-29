@@ -794,8 +794,8 @@ bool z1_bench_reset_run(const z1_stock_nvs_ops_t *ops, void *ctx)
     if (!ops->set_u16(ctx, "asicvoltage", Z1_BENCH_RESET_VOLTAGE_MV) ||
         !ops->set_str(ctx, "asicfrequency_f", freq_buf) ||
         !ops->set_u16(ctx, "asicfrequency", Z1_BENCH_RESET_FREQ_MHZ) ||
-        !ops->set_u8(ctx, "overheat_mode", 0u) ||
-        !ops->set_u8(ctx, "autofanspeed", 1u) ||
+        !ops->set_u16(ctx, "overheat_mode", 0u) ||
+        !ops->set_u16(ctx, "autofanspeed", 1u) ||
         !ops->set_u8(ctx, Z1_BENCH_RESET_MARKER_KEY, 1u)) {
         return false;
     }
@@ -816,7 +816,7 @@ bool z1_stock_defaults_run(const z1_stock_nvs_ops_t *ops, void *ctx)
     if (!ops->set_u16(ctx, "asicvoltage", Z1_STOCK_DEFAULT_VOLTAGE_MV) ||
         !ops->set_str(ctx, "asicfrequency_f", freq_buf) ||
         !ops->set_u16(ctx, "asicfrequency", Z1_STOCK_DEFAULT_FREQ_MHZ) ||
-        !ops->set_u8(ctx, "autofanspeed", 0u) ||
+        !ops->set_u16(ctx, "autofanspeed", 0u) ||
         !ops->set_u16(ctx, "manualfanspeed", 100u) ||
         !ops->set_u16(ctx, "minfanspeed", 80u) ||
         !ops->set_u8(ctx, Z1_BENCH_RESET_MARKER_KEY, 1u) ||

@@ -675,8 +675,15 @@ esp_err_t nvs_config_init(void)
                     break;
                 }
                 case TYPE_BOOL: {
-                    uint16_t val;
+                    uint16_t val = 0;
                     esp_err_t ret = nvs_get_u16(handle, nvs_key, &val);
+                    if (ret == ESP_ERR_NVS_TYPE_MISMATCH &&
+                        strcmp(CONFIG_DEFAULT_BOARD_VERSION, "810") == 0) {
+                        /* Earlier Z1 defaults stored fan and overheat booleans as u8. */
+                        uint8_t legacy = 0;
+                        ret = nvs_get_u8(handle, nvs_key, &legacy);
+                        if (ret == ESP_OK) val = legacy;
+                    }
                     if (ret == ESP_OK) {
                         setting->value[idx].b = (val != 0);
                         setting->is_set = true;
