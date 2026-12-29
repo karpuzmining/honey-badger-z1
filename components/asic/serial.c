@@ -9,6 +9,7 @@
 #include "esp_log.h"
 #include "soc/uart_struct.h"
 
+#include "sdkconfig.h"
 #include "serial.h"
 #include "serial_init_policy.h"
 #include "utils.h"
@@ -16,6 +17,13 @@
 #define ECHO_TEST_TXD (17)
 #define ECHO_TEST_RXD (18)
 #define BUF_SIZE (1024)
+/* One BM1746 solution is 1488 bytes. At 3125000 baud, 2048 bytes arrive in
+ * about 6.6 ms, less than the time needed to verify one solution. */
+#ifdef CONFIG_HONEY_BADGER_Z1_ENABLE_MINING
+#define SERIAL_RX_BUF_SIZE (16384)
+#else
+#define SERIAL_RX_BUF_SIZE (BUF_SIZE * 2)
+#endif
 
 static const char *TAG = "serial";
 
@@ -50,7 +58,7 @@ esp_err_t SERIAL_init(void)
     // Install UART driver (we don't need an event queue here)
     // tx buffer 0 so the tx time doesn't overlap with the job wait time
     //  by returning before the job is written
-    return uart_driver_install(UART_NUM_1, BUF_SIZE * 2, BUF_SIZE * 2, 0, NULL, 0);
+    return uart_driver_install(UART_NUM_1, SERIAL_RX_BUF_SIZE, BUF_SIZE * 2, 0, NULL, 0);
 }
 
 bool SERIAL_is_initialized(void)
