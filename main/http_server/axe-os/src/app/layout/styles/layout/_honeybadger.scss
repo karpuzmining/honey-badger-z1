@@ -1,7 +1,6 @@
 /* Honey Badger Z1 - Canaan-style mil-spec dashboard skin.
- * Pitch black (#000000), electric blue (#48a2ec) 3px square borders,
- * lime green (#9eff00) corner brackets and monospace telemetry,
- * diagonal amber/black hazard stripe under header. */
+ * Pitch black (#000000), electric blue (#48a2ec) 3px rounded borders,
+ * lime green (#9eff00) corner brackets and monospace telemetry. */
 
 @font-face {
   font-family: 'Black Ops One';
@@ -37,7 +36,6 @@
     linear-gradient(var(--hb-lime), var(--hb-lime)) left bottom / 2px 9px no-repeat,
     linear-gradient(var(--hb-lime), var(--hb-lime)) right bottom / 9px 2px no-repeat,
     linear-gradient(var(--hb-lime), var(--hb-lime)) right bottom / 2px 9px no-repeat;
-  --hb-hazard: repeating-linear-gradient(-45deg, var(--hb-amber) 0 8px, #000000 8px 16px);
 
   --color-bg-content: #000000;
   --color-bg-card: #000000;
@@ -52,7 +50,8 @@
   --color-primary: #48a2ec;
   --color-primary-text: #000000;
   --chart-axis2-color: #ffb000;
-  --border-radius: 0px;
+  --border-radius: 10px;
+  --hb-radius: 12px;
   --font-family: 'JetBrains Mono', ui-monospace, monospace;
   --topbar-height: 6.25rem;
   --card-shadow: none;
@@ -76,25 +75,14 @@ body {
   font-family: var(--hb-mono) !important;
 }
 
-/* Header with badge, stencil title, tagline, ID plate, and hazard stripe */
+/* Header with badge, stencil title, tagline, and ID plate */
 .layout-topbar {
   background: #000000 !important;
-  border-bottom: none !important;
-  padding-bottom: 12px !important;
+  border-bottom: 1px solid rgba(72, 162, 236, 0.35) !important;
+  padding-bottom: 0 !important;
   position: fixed !important;
   box-shadow: none !important;
 
-  &::after {
-    content: "";
-    position: absolute;
-    left: 0;
-    right: 0;
-    bottom: 0;
-    height: 8px;
-    background: var(--hb-hazard);
-    border-top: 1px solid #000;
-    border-bottom: 1px solid #000;
-  }
 }
 
 .hb-brand {
@@ -155,7 +143,7 @@ body {
 .card {
   background: #000000 !important;
   border: 3px solid var(--hb-blue) !important;
-  border-radius: 0 !important;
+  border-radius: var(--hb-radius) !important;
   box-shadow: none !important;
   background-image: var(--hb-brackets) !important;
   background-origin: padding-box !important;
@@ -178,7 +166,7 @@ body {
 
 .layout-menu ul a {
   border: 2px solid var(--hb-blue) !important;
-  border-radius: 0 !important;
+  border-radius: 10px !important;
   margin-bottom: 8px !important;
   color: var(--hb-lime) !important;
   text-transform: uppercase;
@@ -201,7 +189,7 @@ body {
   }
 }
 
-/* Square mil-spec inputs, buttons, and progress bars */
+/* Rounded inputs, buttons, and progress bars */
 button,
 input,
 select,
@@ -210,7 +198,7 @@ textarea,
 .rounded-sm,
 .rounded-md,
 .rounded-lg {
-  border-radius: 0 !important;
+  border-radius: 10px !important;
 }
 
 input[type="text"],
@@ -229,4 +217,57 @@ button[type="submit"] {
   border: 2px solid var(--hb-blue) !important;
   text-transform: uppercase;
   letter-spacing: 0.08em;
+}
+
+.card,
+[gs-id="chart"] .card {
+  border-radius: var(--hb-radius) !important;
+}
+
+.hb-alert,
+.hb-plate,
+.input-text,
+input,
+select,
+textarea,
+[class*="border-"] [role="combobox"],
+p-dialog .p-dialog {
+  border-radius: 10px !important;
+}
+
+.hb-zcash-logo {
+  width: 42px;
+  height: 42px;
+  margin-left: 4px;
+  display: block;
+  flex: none;
+  object-fit: contain;
+}
+
+.layout-topbar .hb-hostname {
+  position: static;
+  margin: 0 0 0 20px;
+  padding: 5px 12px;
+  border: 2px solid var(--hb-blue);
+  border-radius: 10px;
+  background: #000000;
+  color: var(--hb-lime);
+  line-height: 1.4;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 14rem;
+  flex-shrink: 1;
+  min-width: 0;
+}
+
+@media screen and (max-width: 768px) {
+  .hb-zcash-logo {
+    width: 30px;
+    height: 30px;
+  }
+  .layout-topbar .hb-hostname {
+    margin-left: 6px;
+    padding: 3px 8px;
+  }
 }

@@ -4,7 +4,7 @@
 
 @if (info$ | async; as info) {
   @for (message of messages; track message.type) {
-    <div class="flex items-center justify-center gap-2 p-4 rounded-lg border w-full mb-3 text-center"
+    <div class="hb-alert flex items-center justify-center gap-2 p-4 rounded-lg border w-full mb-3 text-center"
       [style.background-color]="'var(--color-message-' + message.severity + '-bg)'"
       [style.color]="'var(--color-message-' + message.severity + '-text)'"
       [style.border-color]="'var(--color-message-' + message.severity + '-border)'">

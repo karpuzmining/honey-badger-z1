@@ -5,6 +5,7 @@
       <div class="hb-brand-title">HONEY BADGER</div>
       <div class="hb-brand-tagline">HONEY BADGER Z1 // BM1746 // FLEET MONITOR</div>
     </div>
+    <img src="assets/hb/zcash-logo.svg" alt="Zcash" class="hb-zcash-logo" />
   </a>
 
   @if (!isAPMode) {
@@ -15,7 +16,8 @@
   }
 
   @if (info$ | async; as info) {
-    <span class="text-secondary select-none absolute left-0 bottom-0 ml-12 md:ml-16 mb-1"
+    <span class="select-none hb-hostname"
+      [attr.title]="info.hostname"
       tooltipPosition="bottom"
       appTooltip="Hostname"
     >{{info.hostname}}</span>
