@@ -313,7 +313,16 @@ static bool jval_to_bool(const jval_t *v, bool *out)
 static void copy_str_field(char *dst, size_t dst_size, const char *src)
 {
     if (!dst || dst_size == 0) return;
-    snprintf(dst, dst_size, "%s", src ? src : "");
+    if (!src) {
+        dst[0] = '\0';
+        return;
+    }
+    size_t n = strlen(src);
+    if (n >= dst_size) {
+        n = dst_size - 1;
+    }
+    memcpy(dst, src, n);
+    dst[n] = '\0';
 }
 
 bool z1_stock_import_parse_json(const char *json, size_t len, z1_stock_config_t *out)
