@@ -34,4 +34,21 @@ static inline int16_t isl68127_decode_vout(const uint8_t raw[2])
     return (int16_t)value;
 }
 
+/* Stock telemetry decode: sign-extend the 16-bit word (0x42144118).
+ * READ_VIN (0x88) / 1000 -> V, READ_IOUT (0x8C) / 10 -> A, READ_POUT (0x96) -> W. */
+static inline float isl68127_decode_vin_v(const uint8_t raw[2])
+{
+    return (float)isl68127_decode_vout(raw) / 1000.0f;
+}
+
+static inline float isl68127_decode_iout_a(const uint8_t raw[2])
+{
+    return (float)isl68127_decode_vout(raw) / 10.0f;
+}
+
+static inline float isl68127_decode_pout_w(const uint8_t raw[2])
+{
+    return (float)isl68127_decode_vout(raw);
+}
+
 #endif /* ISL68127_DECODE_H_ */

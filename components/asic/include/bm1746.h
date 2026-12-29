@@ -34,6 +34,7 @@ bool BM1746_request_tmp451_read(uint8_t tmp_reg);
 float BM1746_get_cached_chip_temp(void);
 float BM1746_get_cached_board_temp(void);
 void BM1746_tmp451_reset_cache(void);
+void BM1746_get_parser_stats(bm1746_parser_stats_t * out, uint32_t * dropped_no_cb);
 const char * BM1746_last_init_failure(void);
 void BM1746_uart_reserve(void);
 void BM1746_uart_release(void);

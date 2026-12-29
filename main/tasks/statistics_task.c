@@ -10,6 +10,7 @@
 #include "freertos/task.h"
 #include "statistics_task.h"
 #include "global_state.h"
+#include "system.h"
 #include "nvs_config.h"
 #include "connect.h"
 
@@ -202,6 +203,9 @@ void statistics_task(void * pvParameters)
     TickType_t taskWakeTime = xTaskGetTickCount();
 
     while (1) {
+        /* The hashrate monitor task, which normally updates uptime, is not
+         * started on the Z1 Mini, so keep uptimeSeconds current here. */
+        SYSTEM_noinit_update(&GLOBAL_STATE->SYSTEM_MODULE);
         const uint64_t currentTime = esp_timer_get_time() / 1000;
         const uint16_t configStatsFrequency = nvs_config_get_u16(NVS_CONFIG_STATISTICS_FREQUENCY);
 

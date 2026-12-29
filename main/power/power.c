@@ -23,6 +23,16 @@ void Power_get_output(GlobalState * GLOBAL_STATE, float * power_out, float * cur
         cur_val = INA260_read_current();
         pow_val = INA260_read_power() / 1000.0f;
     }
+    if (GLOBAL_STATE->DEVICE_CONFIG.ISL68127) {
+        float iout_a = 0.0f;
+        float pout_w = 0.0f;
+        if (ISL68127_get_iout_a(&iout_a)) {
+            cur_val = iout_a * 1000.0f; /* API current is in mA */
+        }
+        if (ISL68127_get_pout_w(&pout_w)) {
+            pow_val = pout_w;
+        }
+    }
 
     *current_out = cur_val;
     *power_out   = pow_val;
@@ -35,6 +45,13 @@ float Power_get_input_voltage(GlobalState * GLOBAL_STATE)
     }
     if (GLOBAL_STATE->DEVICE_CONFIG.INA260) {
         return INA260_read_voltage();
+    }
+    if (GLOBAL_STATE->DEVICE_CONFIG.ISL68127) {
+        float vin_v = 0.0f;
+        if (ISL68127_get_vin_v(&vin_v)) {
+            return vin_v * 1000.0f; /* API voltage is in mV */
+        }
+        return 0.0f;
     }
     
     return 0.0;

@@ -15,6 +15,12 @@ static const char * TAG = "ISL68127";
 #define ISL68127_VOUT_COMMAND 0x21
 #define ISL68127_READ_VOUT 0x8B /* PMBus READ_VOUT (0x8D is READ_TEMPERATURE_1) */
 #define ISL68127_READ_TEMPERATURE_1 0x8D
+/* Stock readers: READ_VIN 0x88 (0x42017859), READ_IOUT 0x8C (0x42017b8e),
+ * READ_POUT 0x96 (0x42017b32). Each reads a word and sign-extends it to
+ * 16 bits (0x42144118); VIN is divided by 1000, IOUT by 10, POUT is used as is. */
+#define ISL68127_READ_VIN 0x88
+#define ISL68127_READ_IOUT 0x8C
+#define ISL68127_READ_POUT 0x96
 #define ISL68127_IC_DEVICE_ID 0xAD
 
 static i2c_master_dev_handle_t isl_dev_handle = NULL;
@@ -141,4 +147,53 @@ float ISL68127_get_temperature_c(void)
 
     /* Stock ISL68127 temperature read (0x42017a75) converts the 0x8D word as a signed 16-bit integer. */
     return (float)isl68127_decode_vout(raw);
+}
+
+static bool isl_read_signed_word(uint8_t reg, int16_t * out)
+{
+    if (!isl_ready || out == NULL) {
+        return false;
+    }
+    if (isl_select_page() != ESP_OK) {
+        return false;
+    }
+    uint8_t raw[2] = {0};
+    if (i2c_bitaxe_register_read(isl_dev_handle, reg, raw, sizeof(raw)) != ESP_OK) {
+        return false;
+    }
+    *out = isl68127_decode_vout(raw);
+    return true;
+}
+
+bool ISL68127_get_vin_v(float * vin_v)
+{
+    int16_t raw = 0;
+    if (vin_v == NULL || !isl_read_signed_word(ISL68127_READ_VIN, &raw)) {
+        return false;
+    }
+    uint8_t b[2] = {(uint8_t)(raw & 0xFF), (uint8_t)((raw >> 8) & 0xFF)};
+    *vin_v = isl68127_decode_vin_v(b);
+    return true;
+}
+
+bool ISL68127_get_iout_a(float * iout_a)
+{
+    int16_t raw = 0;
+    if (iout_a == NULL || !isl_read_signed_word(ISL68127_READ_IOUT, &raw)) {
+        return false;
+    }
+    uint8_t b[2] = {(uint8_t)(raw & 0xFF), (uint8_t)((raw >> 8) & 0xFF)};
+    *iout_a = isl68127_decode_iout_a(b);
+    return true;
+}
+
+bool ISL68127_get_pout_w(float * pout_w)
+{
+    int16_t raw = 0;
+    if (pout_w == NULL || !isl_read_signed_word(ISL68127_READ_POUT, &raw)) {
+        return false;
+    }
+    uint8_t b[2] = {(uint8_t)(raw & 0xFF), (uint8_t)((raw >> 8) & 0xFF)};
+    *pout_w = isl68127_decode_pout_w(b);
+    return true;
 }

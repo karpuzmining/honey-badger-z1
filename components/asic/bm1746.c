@@ -386,7 +386,7 @@ static volatile bool s_tmp451_remote_open = false;
 
 #define BM1746_TMP451_STALE_US 10000000LL
 #define BM1746_TMP451_INFO_READS 20u
-#define BM1746_TMP451_SETTLE_MS     50u
+#define BM1746_TMP451_SETTLE_MS     20u /* stock readreg 0x4207a418 delays 20 ms */
 #define BM1746_TMP451_BUSY_RETRY_MS 35u
 #define BM1746_TMP451_READ_ATTEMPTS 6u
 #define BM1746_TMP451_REPLY_WAIT_MS 80u
@@ -545,11 +545,39 @@ static void on_runtime_short_resp(const bm1746_short_resp_t * resp, void * ctx)
 }
 
 #ifdef CONFIG_HONEY_BADGER_Z1_ENABLE_MINING
+/* Solutions assembled before the mining loop has registered its callback are
+ * held here and delivered on the next BM1746_poll_rx call. */
+#define BM1746_PENDING_SOLUTION_MAX 2u
+static bm1746_solution_t s_pending_solutions[BM1746_PENDING_SOLUTION_MAX];
+static uint8_t s_pending_solution_count = 0;
+static uint32_t s_solutions_dropped_no_cb = 0;
+
 static void tmp451_forward_solution(const bm1746_solution_t * sol, void * ctx)
 {
     (void)ctx;
+    if (sol == NULL) {
+        return;
+    }
     if (s_runtime_solution_cb != NULL) {
         s_runtime_solution_cb(sol, s_runtime_solution_ctx);
+        return;
+    }
+    if (s_pending_solution_count < BM1746_PENDING_SOLUTION_MAX) {
+        s_pending_solutions[s_pending_solution_count++] = *sol;
+    } else {
+        s_solutions_dropped_no_cb++;
+    }
+}
+
+static void flush_pending_solutions(void)
+{
+    if (s_runtime_solution_cb == NULL || s_pending_solution_count == 0u) {
+        return;
+    }
+    uint8_t n = s_pending_solution_count;
+    s_pending_solution_count = 0;
+    for (uint8_t i = 0; i < n; i++) {
+        s_runtime_solution_cb(&s_pending_solutions[i], s_runtime_solution_ctx);
     }
 }
 
@@ -567,6 +595,21 @@ static void tmp451_drain_rx(void)
         if (received < (int)sizeof(rx_buf)) {
             return;
         }
+    }
+}
+
+/* Wait for the I2C bridge settle time while still draining and parsing RX,
+ * so solution fragments that arrive during the wait reach the reassembler. */
+static void tmp451_settle_with_rx(uint16_t settle_ms)
+{
+    int64_t deadline = esp_timer_get_time() + (int64_t)settle_ms * 1000;
+    for (;;) {
+        tmp451_drain_rx();
+        int64_t left_us = deadline - esp_timer_get_time();
+        if (left_us <= 0) {
+            return;
+        }
+        vTaskDelay(1);
     }
 }
 
@@ -611,8 +654,11 @@ size_t BM1746_poll_rx(bm1746_solution_cb_t on_solution, void * ctx, uint16_t tim
         return 0;
     }
 #ifdef CONFIG_HONEY_BADGER_Z1_ENABLE_MINING
-    s_runtime_solution_cb = on_solution;
-    s_runtime_solution_ctx = ctx;
+    if (on_solution != NULL) {
+        s_runtime_solution_cb = on_solution;
+        s_runtime_solution_ctx = ctx;
+    }
+    flush_pending_solutions();
 #endif
     ensure_parser_init();
     uint8_t rx_buf[256];
@@ -651,7 +697,7 @@ bool BM1746_request_tmp451_read(uint8_t tmp_reg)
     uint32_t req = bm1746_pack_i2c_misc_ctrl(BM1746_TMP451_I2C_ADDR, tmp_reg, false, 0u);
     bool ok = false;
     if (bm1746_tx_write_reg(false, 0x00u, BM1746_REG_I2C_CTRL, req)) {
-        vTaskDelay(pdMS_TO_TICKS(BM1746_TMP451_SETTLE_MS));
+        tmp451_settle_with_rx(BM1746_TMP451_SETTLE_MS);
         for (uint32_t attempt = 0; attempt < BM1746_TMP451_READ_ATTEMPTS && !ok; attempt++) {
             /* Stock clears the reply flag after the settle delay, before the read. */
             s_tmp451_sync_waiting = false;
@@ -667,7 +713,7 @@ bool BM1746_request_tmp451_read(uint8_t tmp_reg)
             s_tmp451_sync_waiting = false;
             if (!ok) {
                 if (s_tmp451_sync_busy) {
-                    vTaskDelay(pdMS_TO_TICKS(BM1746_TMP451_BUSY_RETRY_MS));
+                    tmp451_settle_with_rx(BM1746_TMP451_BUSY_RETRY_MS);
                 } else {
                     ESP_LOGI(TAG, "TMP451 read of reg 0x%02X attempt %lu got no matching reply",
                              tmp_reg, (unsigned long)(attempt + 1u));
@@ -725,6 +771,22 @@ void BM1746_tmp451_reset_cache(void)
     s_tmp451_local.valid = false;
     s_tmp451_local.have_high = false;
     s_tmp451_remote_open = false;
+}
+
+void BM1746_get_parser_stats(bm1746_parser_stats_t * out, uint32_t * dropped_no_cb)
+{
+    if (out != NULL) {
+        *out = s_parser.stats;
+    }
+#ifdef CONFIG_HONEY_BADGER_Z1_ENABLE_MINING
+    if (dropped_no_cb != NULL) {
+        *dropped_no_cb = s_solutions_dropped_no_cb;
+    }
+#else
+    if (dropped_no_cb != NULL) {
+        *dropped_no_cb = 0;
+    }
+#endif
 }
 
 void BM1746_send_work(GlobalState * GLOBAL_STATE, const asic_job_t * next_job)

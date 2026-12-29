@@ -254,6 +254,50 @@ int main(void)
     expect_u32("tag mismatch does not assemble solution", (uint32_t)ctx.sol_count, 1u);
     expect_u32("tag_mismatches incremented", parser.stats.tag_mismatches, 1u);
 
+    /* 11. Solution fragments split across sensor-read drain chunks, with TMP451
+     * register 0x20 replies between fragments and inside chunk boundaries.
+     * Every fragment must still reach the reassembler. */
+    {
+        bm1746_stream_parser_t p2;
+        bm1746_stream_parser_init(&p2);
+        test_cb_ctx_t c2;
+        memset(&c2, 0, sizeof(c2));
+        uint8_t tmp_reply[9];
+        make_short_response(tmp_reply, BM1746_REG_I2C_CTRL, 0x01980160u, 0x00u);
+
+        uint8_t mixed[16 * 93 + 17 * 9];
+        size_t mlen = 0;
+        for (size_t f = 0; f < 16u; f++) {
+            memcpy(mixed + mlen, tmp_reply, sizeof(tmp_reply));
+            mlen += sizeof(tmp_reply);
+            memcpy(mixed + mlen, sol_stream + f * 93u, 93u);
+            mlen += 93u;
+        }
+        memcpy(mixed + mlen, tmp_reply, sizeof(tmp_reply));
+        mlen += sizeof(tmp_reply);
+
+        /* Chunk sizes mimic partial UART reads during a sensor transaction. */
+        const size_t chunks[] = {1u, 7u, 40u, 3u, 93u, 5u, 128u, 11u, 256u, 2u};
+        size_t off = 0;
+        size_t ci = 0;
+        while (off < mlen) {
+            size_t n = chunks[ci % (sizeof(chunks) / sizeof(chunks[0]))];
+            if (n > mlen - off) {
+                n = mlen - off;
+            }
+            bm1746_stream_parser_feed(&p2, mixed + off, n, on_short_cb, on_sol_cb, &c2);
+            off += n;
+            ci++;
+        }
+        expect_u32("sensor-interleaved TMP451 replies decoded", (uint32_t)c2.short_count, 17u);
+        expect_u32("solution assembled across sensor-read chunks", (uint32_t)c2.sol_count, 1u);
+        expect_true("sensor-interleaved solution exact match",
+                    memcmp(c2.last_sol.solution, expected_sol, sizeof(expected_sol)) == 0);
+        expect_u32("sensor-interleaved job_id", c2.last_sol.job_id, 0x2Bu);
+        expect_u32("no incomplete sets", p2.stats.incomplete_sets, 0u);
+        expect_u32("no long CRC errors", p2.stats.long_crc_err, 0u);
+    }
+
     if (failures != 0) {
         fprintf(stderr, "%d BM1746 protocol check(s) failed\n", failures);
         return 1;

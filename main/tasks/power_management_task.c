@@ -180,6 +180,12 @@ void POWER_MANAGEMENT_task(void * pvParameters)
         }
 
         power_management->vr_temp = Power_get_vreg_temp(GLOBAL_STATE);
+        if (GLOBAL_STATE->DEVICE_CONFIG.family.id == Z1MINI) {
+            /* Board 810 has no frequency ramp; report the PLL-locked frequency. */
+            power_management->actual_frequency = GLOBAL_STATE->ASIC_initalized
+                ? power_management->frequency_value
+                : 0.0f;
+        }
         // User pause, hardware fault, or all pools unreachable
         bool wants_stop = sys_module->mining_paused || sys_module->hardware_fault || sys_module->pools_unavailable;
         if (wants_stop && !is_paused) {

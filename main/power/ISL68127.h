@@ -19,5 +19,8 @@ esp_err_t ISL68127_clear_faults(void);
 esp_err_t ISL68127_set_voltage(float core_voltage);
 int16_t ISL68127_get_voltage_mv(void);
 float ISL68127_get_temperature_c(void);
+bool ISL68127_get_vin_v(float * vin_v);
+bool ISL68127_get_iout_a(float * iout_a);
+bool ISL68127_get_pout_w(float * pout_w);
 
 #endif /* ISL68127_H_ */

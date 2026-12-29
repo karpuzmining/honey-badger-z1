@@ -64,6 +64,17 @@ int main(void)
         assert(z1_power_vout_within_tolerance(mv, 780) == volts[i].within);
     }
 
+    {
+        const uint8_t vin[2] = {0xE0, 0x2E};  /* 12000 mV */
+        const uint8_t iout[2] = {0xFA, 0x00}; /* 250 -> 25.0 A */
+        const uint8_t pout[2] = {0x2D, 0x00}; /* 45 W */
+        const uint8_t neg[2] = {0xFF, 0xFF};
+        assert(isl68127_decode_vin_v(vin) > 11.999f && isl68127_decode_vin_v(vin) < 12.001f);
+        assert(isl68127_decode_iout_a(iout) > 24.99f && isl68127_decode_iout_a(iout) < 25.01f);
+        assert(isl68127_decode_pout_w(pout) == 45.0f);
+        assert(isl68127_decode_iout_a(neg) < -0.09f && isl68127_decode_iout_a(neg) > -0.11f);
+    }
+
     puts("ISL68127 decode tests passed");
     return 0;
 }

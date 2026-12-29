@@ -34,7 +34,9 @@ static const char * TAG = "zcash_miner";
 #define ZCASH_RX_LINE_BUF_SIZE       4096u
 #define ZCASH_SUBMIT_BUF_SIZE        3584u
 #define ZCASH_WORK_ROLL_INTERVAL_US  4000000LL
-#define ZCASH_TMP451_POLL_US         500000LL
+#define ZCASH_TMP451_POLL_US         5000000LL
+#define ZCASH_TMP451_STEP_GAP_US     60000LL
+#define ZCASH_PARSER_STATS_LOG_US    30000000LL
 #define ZCASH_HASHRATE_WINDOW_US     5000000LL
 #define ZCASH_RECONNECT_DELAY_MS     3000u
 
@@ -75,6 +77,11 @@ typedef struct {
     int64_t last_dispatch_us;
     int64_t last_tmp451_us;
     uint8_t tmp451_step;
+    bool tmp451_seq_active;
+    int64_t last_tmp451_step_us;
+    bool dispatch_pending;
+    uint32_t dispatch_count;
+    int64_t last_parser_log_us;
     bool asic_was_initialized;
     bool first_job_sent;
 
@@ -157,13 +164,19 @@ static bool zcash_dispatch_current_job(zcash_session_t * s)
     slot->nonce2_len = (uint8_t)s->nonce2_len;
 
     if (!BM1746_send_zcash_header(asic_job_id, slot->header140)) {
+        s->dispatch_pending = true;
         return false;
     }
 
+    s->dispatch_pending = false;
+    s->dispatch_count++;
     s->last_dispatch_us = esp_timer_get_time();
     if (!s->first_job_sent) {
         s->first_job_sent = true;
         ESP_LOGI(TAG, "First Zcash job dispatched to BM1746 (asic job id=%u)", (unsigned)asic_job_id);
+    } else if (s->dispatch_count <= 5u || (s->dispatch_count % 15u) == 0u) {
+        ESP_LOGI(TAG, "Zcash job dispatched to BM1746 (asic job id=%u, dispatch count=%lu)",
+                 (unsigned)asic_job_id, (unsigned long)s->dispatch_count);
     }
     return true;
 }
@@ -286,8 +299,14 @@ static void handle_stratum_json_line(zcash_session_t * s, const char * line)
                     s->current_job = parsed;
                     s->has_job = true;
                     POOL_notify_work_received(s->gs, s->pool_idx);
-                    if (!BM1746_uart_is_reserved()) {
-                        (void)zcash_dispatch_current_job(s);
+                    /* Always dispatch the new job. If init owns the UART right
+                     * now, remember it and dispatch as soon as it is released. */
+                    if (BM1746_uart_is_reserved() || (s->gs != NULL && !s->gs->ASIC_initalized)) {
+                        s->dispatch_pending = true;
+                    } else if (!zcash_dispatch_current_job(s)) {
+                        s->dispatch_pending = true;
+                    } else {
+                        s->dispatch_pending = false;
                     }
                 } else {
                     ESP_LOGW(TAG, "Failed to parse Zcash mining.notify fields");
@@ -516,10 +535,24 @@ static void run_zcash_pool_session(zcash_session_t * s, uint16_t pool_idx)
                 s->last_dispatch_us = 0;
                 s->first_job_sent = false;
                 s->tmp451_step = 0;
+                s->tmp451_seq_active = false;
+                /* Start the first sensor sequence right away after init. */
+                s->last_tmp451_us = now_us - ZCASH_TMP451_POLL_US;
                 BM1746_tmp451_reset_cache();
             }
         }
-        if (gs->ASIC_initalized && !BM1746_uart_is_reserved() && (now_us - s->last_tmp451_us) >= ZCASH_TMP451_POLL_US) {
+        /* TMP451: one register read per loop pass, the six-register stock
+         * sequence starts every 5 s. Keeps RX polling and job dispatch running
+         * between sensor reads. */
+        if (gs->ASIC_initalized && !BM1746_uart_is_reserved() && !s->tmp451_seq_active &&
+            (now_us - s->last_tmp451_us) >= ZCASH_TMP451_POLL_US) {
+            s->tmp451_seq_active = true;
+            s->tmp451_step = 0;
+            s->last_tmp451_us = now_us;
+            s->last_tmp451_step_us = 0;
+        }
+        if (gs->ASIC_initalized && !BM1746_uart_is_reserved() && s->tmp451_seq_active &&
+            (now_us - s->last_tmp451_step_us) >= ZCASH_TMP451_STEP_GAP_US) {
             /* Stock TMP451 sequence: config, status, remote hi/lo, local hi/lo. */
             static const uint8_t seq[] = {
                 BM1746_TMP451_REG_CONFIG,
@@ -530,15 +563,33 @@ static void run_zcash_pool_session(zcash_session_t * s, uint16_t pool_idx)
                 BM1746_TMP451_REG_LOCAL_LO,
             };
             uint8_t reg = seq[s->tmp451_step % (sizeof(seq) / sizeof(seq[0]))];
-            s->tmp451_step = (uint8_t)((s->tmp451_step + 1u) % (sizeof(seq) / sizeof(seq[0])));
+            s->tmp451_step = (uint8_t)(s->tmp451_step + 1u);
+            if (s->tmp451_step >= (sizeof(seq) / sizeof(seq[0]))) {
+                s->tmp451_step = 0;
+                s->tmp451_seq_active = false;
+            }
             (void)BM1746_request_tmp451_read(reg);
-            s->last_tmp451_us = now_us;
+            s->last_tmp451_step_us = esp_timer_get_time();
         }
 
         if (gs->ASIC_initalized && !BM1746_uart_is_reserved() &&
             s->has_job && s->has_target && s->subscribed && s->authorized &&
-            (!s->first_job_sent || (now_us - s->last_dispatch_us) >= ZCASH_WORK_ROLL_INTERVAL_US)) {
+            (s->dispatch_pending || !s->first_job_sent ||
+             (now_us - s->last_dispatch_us) >= ZCASH_WORK_ROLL_INTERVAL_US)) {
             (void)zcash_dispatch_current_job(s);
+        }
+
+        if ((now_us - s->last_parser_log_us) >= ZCASH_PARSER_STATS_LOG_US) {
+            bm1746_parser_stats_t st;
+            uint32_t dropped = 0;
+            BM1746_get_parser_stats(&st, &dropped);
+            ESP_LOGI(TAG, "BM1746 RX stats: short_ok=%lu short_crc_err=%lu long_ok=%lu long_crc_err=%lu incomplete=%lu tag_mismatch=%lu solutions=%lu dropped_no_cb=%lu dispatches=%lu",
+                     (unsigned long)st.short_ok, (unsigned long)st.short_crc_err,
+                     (unsigned long)st.long_ok, (unsigned long)st.long_crc_err,
+                     (unsigned long)st.incomplete_sets, (unsigned long)st.tag_mismatches,
+                     (unsigned long)st.solutions_assembled, (unsigned long)dropped,
+                     (unsigned long)s->dispatch_count);
+            s->last_parser_log_us = now_us;
         }
 
         if ((now_us - s->hr_window_start_us) >= ZCASH_HASHRATE_WINDOW_US) {
