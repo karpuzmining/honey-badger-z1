@@ -6,6 +6,7 @@
 #include "driver/i2c_master.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "freertos/semphr.h"
 
 #define I2C_MASTER_NUM 0
 #define I2C_MASTER_TIMEOUT_MS 500
@@ -35,7 +36,7 @@ static esp_err_t i2c_transfer_with_retries(i2c_master_dev_handle_t dev_handle,
 
     for (int i = 0; i < I2C_RETRY_COUNT; i++) {
         if (s_i2c_mutex) {
-            xSemaphoreTake(s_i2c_mutex, portMAX_DELAY);
+            xSemaphoreTakeRecursive(s_i2c_mutex, portMAX_DELAY);
         }
 
         if (read_buf && read_len > 0) {
@@ -45,7 +46,7 @@ static esp_err_t i2c_transfer_with_retries(i2c_master_dev_handle_t dev_handle,
         }
 
         if (s_i2c_mutex) {
-            xSemaphoreGive(s_i2c_mutex);
+            xSemaphoreGiveRecursive(s_i2c_mutex);
         }
 
         if (err == ESP_OK) {
@@ -72,7 +73,7 @@ static esp_err_t i2c_transfer_with_retries(i2c_master_dev_handle_t dev_handle,
 esp_err_t i2c_bitaxe_init(gpio_num_t sda_gpio, gpio_num_t scl_gpio)
 {
     if (!s_i2c_mutex) {
-        s_i2c_mutex = xSemaphoreCreateMutex();
+        s_i2c_mutex = xSemaphoreCreateRecursiveMutex();
     }
 
     i2c_master_bus_config_t i2c_bus_config = {
@@ -116,6 +117,24 @@ esp_err_t i2c_bitaxe_add_device(uint8_t device_address, i2c_master_dev_handle_t 
     i2c_device_count++;
 
     return ESP_OK;
+}
+
+/* Hold the shared bus across PAGE selection and the following PMBus command.
+ * The underlying transfers take the same recursive mutex. */
+esp_err_t i2c_bitaxe_transaction_begin(void)
+{
+    if (s_i2c_mutex == NULL) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (xSemaphoreTakeRecursive(s_i2c_mutex, pdMS_TO_TICKS(2000)) != pdTRUE) {
+        return ESP_ERR_TIMEOUT;
+    }
+    return ESP_OK;
+}
+
+void i2c_bitaxe_transaction_end(void)
+{
+    xSemaphoreGiveRecursive(s_i2c_mutex);
 }
 
 esp_err_t i2c_bitaxe_get_master_bus_handle(i2c_master_bus_handle_t * dev_handle)

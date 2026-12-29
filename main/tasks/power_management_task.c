@@ -1,4 +1,5 @@
 #include <string.h>
+#include <stdio.h>
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -7,6 +8,10 @@
 #include "vcore.h"
 #include "z1_power_seq.h"
 #include "z1_temp_policy.h"
+#include "z1_ramp.h"
+#include "ISL68127.h"
+#include "esp_system.h"
+#include "bm1746_protocol.h"
 #include "bm1746.h"
 #include "esp_timer.h"
 #include "thermal.h"
@@ -38,9 +43,21 @@
 
 static const char * TAG = "power_management";
 
+static z1_ramp_t z1_ramp;
+static uint32_t z1_ramp_generation;
+static bool z1_ramp_initialized;
+static uint8_t z1_rail_errors;
+static uint16_t z1_prev_status;
+static uint16_t z1_prev_target_mv;
+static bool z1_refresh_pending;
+
 static void mining_stop(GlobalState * GLOBAL_STATE)
 {
     ESP_LOGI(TAG, "Stopping mining");
+    if (GLOBAL_STATE->DEVICE_CONFIG.family.id == Z1MINI) {
+        BM1746_set_work_enabled(false);
+        z1_ramp_initialized = false;
+    }
 
     // Wind frequency down to 50 MHz before cutting power. This also updates
     // the transition tracker so the ramp starts from 50 MHz on next start,
@@ -138,6 +155,12 @@ void POWER_MANAGEMENT_task(void * pvParameters)
     ESP_LOGI(TAG, "Starting");
 
     GlobalState * GLOBAL_STATE = (GlobalState *) pvParameters;
+    if (GLOBAL_STATE->DEVICE_CONFIG.family.id == Z1MINI) {
+        esp_reset_reason_t reset = esp_reset_reason();
+        ESP_LOGI(TAG, "ESP32 reset reason: %d%s", (int)reset,
+                 reset == ESP_RST_BROWNOUT ? " (brownout)" : "");
+    }
+    uint32_t z1_last_status_ms = 0;
 
     PowerManagementModule * power_management = &GLOBAL_STATE->POWER_MANAGEMENT_MODULE;
     SystemModule * sys_module = &GLOBAL_STATE->SYSTEM_MODULE;
@@ -218,6 +241,9 @@ void POWER_MANAGEMENT_task(void * pvParameters)
         }
 
         bool z1_board = GLOBAL_STATE->DEVICE_CONFIG.family.id == Z1MINI;
+        if (z1_board && GLOBAL_STATE->ASIC_initalized) {
+            BM1746_poll_temperature_fallback();
+        }
         z1_temp_action_t z1_action = Z1_TEMP_ACTION_NONE;
         if (z1_board) {
             uint32_t now_ms = (uint32_t)(esp_timer_get_time() / 1000);
@@ -258,6 +284,7 @@ void POWER_MANAGEMENT_task(void * pvParameters)
                 }
             }
             if (z1_action == Z1_TEMP_ACTION_SENSOR_FAILSAFE) {
+                ISL68127_log_faults("temperature sensor failure");
                 ESP_LOGE(TAG, "ASIC temperature unknown for %u ms after startup grace (VR fallback ineligible), stopping",
                          (unsigned)Z1_TEMP_UNKNOWN_FAILSAFE_MS);
                 sys_module->asic_status = "Temp sensor fault";
@@ -283,6 +310,9 @@ void POWER_MANAGEMENT_task(void * pvParameters)
         }
 
         if ((power_management->vr_temp > TPS546_THROTTLE_TEMP || asic_overheat) && (power_management->frequency_value > 50 || power_management->voltage > 1000)) {
+            if (z1_board) {
+                ISL68127_log_faults("overheat");
+            }
             if (!z1_board && power_management->chip_temp2_avg > 0) {
                 ESP_LOGE(TAG, "OVERHEAT! VR: %fC ASIC1: %fC ASIC2: %fC", power_management->vr_temp, power_management->chip_temp_avg, power_management->chip_temp2_avg);
             } else {
@@ -377,13 +407,135 @@ void POWER_MANAGEMENT_task(void * pvParameters)
                                  : nvs_config_get_float(NVS_CONFIG_ASIC_FREQUENCY);
 
         if (GLOBAL_STATE->DEVICE_CONFIG.family.id == Z1MINI) {
-            /* Let asic_initialize() run the Z1 power-up sequence; only apply runtime changes once initialized. */
-            if (GLOBAL_STATE->ASIC_initalized) {
-                uint16_t resolved_mv = z1_power_resolve_target_mv(core_voltage);
-                if (resolved_mv != last_core_voltage) {
-                    ESP_LOGI(TAG, "setting new Z1 Mini vcore voltage to %umV", resolved_mv);
-                    VCORE_set_voltage(GLOBAL_STATE, (double) resolved_mv / 1000.0);
-                    last_core_voltage = resolved_mv;
+            if (GLOBAL_STATE->ASIC_initalized && !BM1746_uart_is_reserved()) {
+                uint32_t ramp_now = (uint32_t)(esp_timer_get_time() / 1000);
+                uint16_t target_mv = z1_power_resolve_target_mv(core_voltage);
+                float requested_f = asic_frequency;
+                if (!(requested_f >= (float)BM1746_PLL_MIN_MHZ && requested_f <= (float)BM1746_PLL_MAX_MHZ)) {
+                    requested_f = (float)GLOBAL_STATE->DEVICE_CONFIG.family.asic.default_frequency_mhz;
+                }
+                uint16_t target_mhz = (uint16_t)(requested_f + 0.5f);
+                float asic_c = BM1746_get_cached_chip_temp();
+                uint32_t generation = BM1746_init_generation();
+
+                if (!z1_ramp_initialized || generation != z1_ramp_generation) {
+                    z1_ramp_reset(&z1_ramp, Z1_RAMP_START_MV, z1_ramp_start_freq(target_mhz), ramp_now);
+                    z1_ramp_generation = generation;
+                    z1_ramp_initialized = true;
+                    z1_rail_errors = 0;
+                    z1_prev_status = 0;
+                    z1_prev_target_mv = target_mv;
+                    z1_last_status_ms = ramp_now;
+                    ESP_LOGI(TAG, "Z1 Mini holding at %u mV / %u MHz until ASIC temperature is valid; target %u mV / %u MHz",
+                             (unsigned)z1_ramp.mv, (unsigned)z1_ramp.mhz, (unsigned)target_mv, (unsigned)target_mhz);
+                }
+
+                bool rail_anomaly = z1_ramp_regulator_anomaly(power_management->core_voltage,
+                                                              power_management->vr_temp, z1_ramp.mv);
+                /* Zero output power is expected only before work is sent. */
+                if (BM1746_work_enabled() && power_management->power <= 0.0f) {
+                    ISL68127_log_faults("zero output power while mining");
+                }
+                if (rail_anomaly) {
+                    if (z1_rail_errors < 255) z1_rail_errors++;
+                    ISL68127_log_faults("invalid regulator telemetry");
+                    if (z1_rail_errors == 1) {
+                        ESP_LOGW(TAG, "Z1 Mini regulator anomaly: core=%d mV (commanded %u), VR=%.1f C, power=%.1f W",
+                                 (int)power_management->core_voltage, (unsigned)z1_ramp.mv,
+                                 power_management->vr_temp, power_management->power);
+                    }
+                } else {
+                    z1_rail_errors = 0;
+                }
+
+                if ((uint32_t)(ramp_now - z1_last_status_ms) >= 1000u) {
+                    z1_last_status_ms = ramp_now;
+                    uint16_t status = 0;
+                    if (ISL68127_read_status_word(&status) != ESP_OK) {
+                        ISL68127_log_faults("STATUS_WORD read failed");
+                        z1_prev_status = 0xFFFF;
+                    } else {
+                        if (status != 0 && status != z1_prev_status) {
+                            ISL68127_log_faults("STATUS_WORD reports a fault");
+                        }
+                        z1_prev_status = status;
+                    }
+                }
+
+                if (!z1_ramp_temp_valid(asic_c) && !z1_ramp.unknown && z1_ramp.mv != Z1_RAMP_START_MV) {
+                    ISL68127_log_faults("ASIC temperature unavailable");
+                }
+
+                const char * failure = NULL;
+                if (z1_rail_errors >= 10) {
+                    failure = "Core regulator fault";
+                } else if (z1_ramp.unknown &&
+                           (uint32_t)(ramp_now - z1_ramp.unknown_since_ms) >= Z1_RAMP_SENSOR_TIMEOUT_MS &&
+                           !z1_ramp_temp_valid(asic_c)) {
+                    failure = "ASIC temperature sensor fault";
+                }
+
+                if (failure == NULL) {
+                    uint16_t value = 0;
+                    bool was_enabled = z1_ramp.work_enabled;
+                    z1_ramp_action_t action = z1_ramp_next(&z1_ramp, ramp_now, target_mv, target_mhz,
+                                                          asic_c, power_management->vr_temp,
+                                                          power_management->core_voltage,
+                                                          !rail_anomaly, &value);
+                    if (action == Z1_RAMP_SET_VOLTAGE) {
+                        esp_err_t err = VCORE_set_voltage(GLOBAL_STATE, (double)value / 1000.0);
+                        if (err != ESP_OK) {
+                            failure = "Core voltage ramp failed";
+                        } else {
+                            z1_ramp_commit(&z1_ramp, action, value, (uint32_t)(esp_timer_get_time() / 1000));
+                        }
+                    } else if (action == Z1_RAMP_SET_FREQUENCY) {
+                        float actual = BM1746_send_hash_frequency((float)value);
+                        if (actual < 0.0f) {
+                            ESP_LOGD(TAG, "Z1 Mini UART busy; deferring frequency step");
+                        } else if (actual == 0.0f) {
+                            failure = "ASIC frequency ramp failed";
+                        } else {
+                            z1_ramp_commit(&z1_ramp, action, value, (uint32_t)(esp_timer_get_time() / 1000));
+                        }
+                    }
+
+                    if (asic_frequency != last_asic_frequency) {
+                        power_management->frequency_value = (float)target_mhz;
+                        power_management->expected_hashrate = expected_hashrate(GLOBAL_STATE);
+                        last_asic_frequency = asic_frequency;
+                        z1_refresh_pending = true;
+                    }
+                    if (target_mv != z1_prev_target_mv) {
+                        z1_prev_target_mv = target_mv;
+                        z1_refresh_pending = true;
+                    }
+                    if (z1_ramp.work_enabled && z1_refresh_pending && failure == NULL) {
+                        z1_refresh_pending = false;
+                        uint8_t difficulty_power = calculate_effective_asic_difficulty(power_management->expected_hashrate);
+                        ASIC_set_difficulty(GLOBAL_STATE, difficulty_power);
+                        if (GLOBAL_STATE->create_jobs_task_handle != NULL) {
+                            xTaskNotify(GLOBAL_STATE->create_jobs_task_handle, CREATE_JOBS_NOTIFY_REFRESH, eSetValueWithOverwrite);
+                        }
+                    }
+                    if (z1_ramp.work_enabled && !was_enabled && failure == NULL) {
+                        ESP_LOGI(TAG, "Z1 Mini ramp complete: %u mV / %u MHz, ASIC %.1f C; sending work",
+                                 (unsigned)z1_ramp.mv, (unsigned)z1_ramp.mhz, asic_c);
+                    }
+                    BM1746_set_work_enabled(failure == NULL && z1_ramp.work_enabled);
+                }
+
+                power_management->actual_frequency = (float)z1_ramp.mhz;
+                if (failure != NULL) {
+                    BM1746_set_work_enabled(false);
+                    ESP_LOGE(TAG, "%s; stopping Z1 Mini", failure);
+                    ISL68127_log_faults(failure);
+                    sys_module->asic_status = failure;
+                    sys_module->hardware_fault = true;
+                    snprintf(sys_module->hardware_fault_msg, sizeof(sys_module->hardware_fault_msg), "%s", failure);
+                    mining_stop(GLOBAL_STATE);
+                    vTaskDelay(POLL_RATE / portTICK_PERIOD_MS);
+                    continue;
                 }
             }
         } else if (core_voltage != last_core_voltage) {
@@ -392,9 +544,9 @@ void POWER_MANAGEMENT_task(void * pvParameters)
             last_core_voltage = core_voltage;
         }
 
-        if (asic_frequency != last_asic_frequency) {
+        if (GLOBAL_STATE->DEVICE_CONFIG.family.id != Z1MINI && asic_frequency != last_asic_frequency) {
             ESP_LOGI(TAG, "New ASIC frequency requested: %g MHz (current: %g MHz)", asic_frequency, last_asic_frequency);
-            
+
             power_management->frequency_value = asic_frequency;
             power_management->expected_hashrate = expected_hashrate(GLOBAL_STATE);
 
@@ -404,7 +556,7 @@ void POWER_MANAGEMENT_task(void * pvParameters)
             if (GLOBAL_STATE->create_jobs_task_handle != NULL) {
                 xTaskNotify(GLOBAL_STATE->create_jobs_task_handle, CREATE_JOBS_NOTIFY_REFRESH, eSetValueWithOverwrite);
             }
-            
+
             last_asic_frequency = asic_frequency;
         }
 

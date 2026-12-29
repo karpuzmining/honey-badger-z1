@@ -116,14 +116,14 @@ static const z1_power_ops_t MOCK_OPS = {
 
 static void test_helpers(void)
 {
-    /* Voltage resolution matches stock 0x42016cb1: [700, 1200] mV, fallback 780 mV. */
+    /* Voltage resolution matches stock 0x42016cb1: [700, 1200] mV, fallback 880 mV. */
     assert(z1_power_resolve_target_mv(780) == 780);
     assert(z1_power_resolve_target_mv(700) == 700);
     assert(z1_power_resolve_target_mv(1200) == 1200);
-    assert(z1_power_resolve_target_mv(699) == 780);
-    assert(z1_power_resolve_target_mv(1201) == 780);
-    assert(z1_power_resolve_target_mv(1400) == 780); /* inherited Bitaxe Kconfig default */
-    assert(z1_power_resolve_target_mv(0) == 780);
+    assert(z1_power_resolve_target_mv(699) == 880);
+    assert(z1_power_resolve_target_mv(1201) == 880);
+    assert(z1_power_resolve_target_mv(1400) == 880); /* inherited Bitaxe Kconfig default */
+    assert(z1_power_resolve_target_mv(0) == 880);
 
     /* Tolerance matches stock 0x42016d26: vout > 0 and |vout - target| <= 30 mV. */
     assert(z1_power_vout_within_tolerance(780, 780));
@@ -166,7 +166,7 @@ static void test_disabled_safe_off(void)
 static void test_enabled_stock_sequence(void)
 {
     /* Ramp with a dip that resets consecutive count, then 3 consecutive within +/-30 mV. */
-    const int16_t samples[] = { 0, 500, 750, 780, 740, 750, 780, 810 };
+    const int16_t samples[] = { 0, 500, 850, 880, 840, 850, 880, 910 };
     mock_hw_t m;
     memset(&m, 0, sizeof(m));
     m.read_seq = samples;
@@ -174,16 +174,16 @@ static void test_enabled_stock_sequence(void)
 
     uint16_t target_mv = 0;
     int16_t last_vout = 0;
-    /* Request 1400 mV (Bitaxe default) -> must resolve to stock 780 mV. */
+    /* Request 1400 mV (Bitaxe default) -> must resolve to stock 880 mV. */
     z1_power_seq_result_t r = z1_power_up_sequence(&MOCK_OPS, &m, 1400, &target_mv, &last_vout);
 
     assert(r == Z1_POWER_SEQ_OK);
-    assert(target_mv == 780u);
-    assert(last_vout == 810);
+    assert(target_mv == 880u);
+    assert(last_vout == 910);
     assert(m.buck_enabled);
     assert(m.reset_high);
     assert(m.reg_prepared);
-    assert(m.last_written_mv == 780u);
+    assert(m.last_written_mv == 880u);
     assert(m.read_idx == 8u);
 
     /* Verify exact prefix order and delays recovered from stock 0x42016c10. */
@@ -194,7 +194,7 @@ static void test_enabled_stock_sequence(void)
     assert(m.events[4].kind == EV_BUCK_ON);
     assert(m.events[5].kind == EV_DELAY && m.events[5].arg == 5u);
     assert(m.events[6].kind == EV_PREP_REG);
-    assert(m.events[7].kind == EV_WRITE_VOUT && m.events[7].arg == 780u);
+    assert(m.events[7].kind == EV_WRITE_VOUT && m.events[7].arg == 880u);
 
     /* 8 polls: each is delay(5) + read_vout */
     size_t idx = 8u;

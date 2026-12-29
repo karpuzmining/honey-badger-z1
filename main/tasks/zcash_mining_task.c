@@ -122,6 +122,10 @@ static bool zcash_dispatch_current_job(zcash_session_t * s)
     if (s->gs != NULL && !s->gs->ASIC_initalized) {
         return false;
     }
+    if (!BM1746_work_enabled()) {
+        s->dispatch_pending = true;
+        return false;
+    }
     if (!zcash_stratum_validate_extranonce(s->nonce1_len, s->nonce2_len)) {
         return false;
     }
@@ -511,6 +515,7 @@ static void run_zcash_pool_session(zcash_session_t * s, uint16_t pool_idx)
     s->hr_window_start_us = s->last_dispatch_us;
     s->hr_window_solutions = 0u;
 
+    BM1746_set_temperature_poller_active(true);
     while (gs->SYSTEM_MODULE.is_connected && !stratum_reconnect_requested()) {
         if (!poll_stratum_rx(s)) {
             ESP_LOGW(TAG, "Zcash Stratum connection closed");
@@ -536,16 +541,18 @@ static void run_zcash_pool_session(zcash_session_t * s, uint16_t pool_idx)
                 s->first_job_sent = false;
                 s->tmp451_step = 0;
                 s->tmp451_seq_active = false;
-                /* Start the first sensor sequence right away after init. */
+                /* Start the first sensor sequence right away after init.
+                 * BM1746_init() already clears the cache; keep any samples
+                 * gathered before the pool session connected. */
                 s->last_tmp451_us = now_us - ZCASH_TMP451_POLL_US;
-                BM1746_tmp451_reset_cache();
             }
         }
         /* TMP451: one register read per loop pass, the six-register stock
          * sequence starts every 5 s. Keeps RX polling and job dispatch running
          * between sensor reads. */
         if (gs->ASIC_initalized && !BM1746_uart_is_reserved() && !s->tmp451_seq_active &&
-            (now_us - s->last_tmp451_us) >= ZCASH_TMP451_POLL_US) {
+            (now_us - s->last_tmp451_us) >=
+                (BM1746_work_enabled() ? ZCASH_TMP451_POLL_US : 1000000LL)) {
             s->tmp451_seq_active = true;
             s->tmp451_step = 0;
             s->last_tmp451_us = now_us;
@@ -607,6 +614,7 @@ static void run_zcash_pool_session(zcash_session_t * s, uint16_t pool_idx)
     }
 
 cleanup:
+    BM1746_set_temperature_poller_active(false);
     if (s->transport != NULL) {
         esp_transport_close(s->transport);
         esp_transport_destroy(s->transport);

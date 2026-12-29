@@ -12,6 +12,8 @@
 #include "ISL68127.h"
 #include "vcore.h"
 #include "z1_power_seq.h"
+#include "z1_ramp.h"
+#include "thermal.h"
 #include "nvs_config.h"
 #include "sdkconfig.h"
 
@@ -75,6 +77,8 @@ uint8_t asic_initialize(GlobalState *GLOBAL_STATE, asic_init_mode_t mode, uint32
     ESP_LOGI(TAG, "Starting ASIC initialization (%s mode)", mode_str);
 
     if (GLOBAL_STATE->DEVICE_CONFIG.family.asic.id == BM1746) {
+        BM1746_set_work_enabled(false);
+        GLOBAL_STATE->ASIC_initalized = false;
         BM1746_uart_reserve();
 #ifdef CONFIG_HONEY_BADGER_Z1_ENABLE_MINING
         ESP_LOGI(TAG, "Starting Z1 Mini power-up sequence and BM1746 Equihash ASIC init");
@@ -88,15 +92,18 @@ uint8_t asic_initialize(GlobalState *GLOBAL_STATE, asic_init_mode_t mode, uint32
             .delay_ms = z1_delay_cb,
         };
 
-        uint16_t requested_mv = nvs_config_has_key(NVS_CONFIG_ASIC_VOLTAGE)
-                                    ? nvs_config_get_u16(NVS_CONFIG_ASIC_VOLTAGE)
-                                    : GLOBAL_STATE->DEVICE_CONFIG.family.asic.default_voltage_mv;
+        if (Thermal_set_fan_percent(&GLOBAL_STATE->DEVICE_CONFIG, 1.0f) != ESP_OK) {
+            ESP_LOGW(TAG, "Could not start Z1 Mini fan before core power-up");
+        } else {
+            GLOBAL_STATE->POWER_MANAGEMENT_MODULE.fan_perc = 100.0f;
+        }
         uint16_t applied_mv = 0;
         int16_t last_vout_mv = 0;
-        z1_power_seq_result_t seq = z1_power_up_sequence(&ops, GLOBAL_STATE, requested_mv, &applied_mv, &last_vout_mv);
+        z1_power_seq_result_t seq = z1_power_up_sequence(&ops, GLOBAL_STATE, Z1_RAMP_START_MV, &applied_mv, &last_vout_mv);
         if (seq != Z1_POWER_SEQ_OK) {
             ESP_LOGE(TAG, "Z1 Mini core supply not confirmed (result=%d, READ_VOUT=%d mV, target=%u mV); aborting BM1746 init",
                      (int)seq, (int)last_vout_mv, (unsigned)applied_mv);
+            ISL68127_log_faults("core power-up failed");
             GLOBAL_STATE->ASIC_initalized = false;
             GLOBAL_STATE->SYSTEM_MODULE.asic_status = "Z1 core supply failed";
             BM1746_uart_release();
@@ -113,6 +120,7 @@ uint8_t asic_initialize(GlobalState *GLOBAL_STATE, asic_init_mode_t mode, uint32
         uint8_t chips = BM1746_init(GLOBAL_STATE);
         if (chips == 0) {
             ESP_LOGE(TAG, "BM1746 init failed after core power-up; cutting buck and holding reset low");
+            ISL68127_log_faults("BM1746 initialization failed");
             (void)VCORE_z1_set_buck_enable(false);
             (void)asic_hold_reset_low();
             GLOBAL_STATE->ASIC_initalized = false;

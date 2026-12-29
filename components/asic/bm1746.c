@@ -77,6 +77,23 @@ static int s_last_probe_rx_len = 0;
 static int s_last_probe_baud = 0;
 
 static SemaphoreHandle_t s_uart_mutex = NULL;
+static volatile bool s_work_enabled = false;
+static volatile uint32_t s_init_generation = 0;
+
+void BM1746_set_work_enabled(bool enabled)
+{
+    s_work_enabled = enabled;
+}
+
+bool BM1746_work_enabled(void)
+{
+    return s_work_enabled;
+}
+
+uint32_t BM1746_init_generation(void)
+{
+    return s_init_generation;
+}
 static volatile bool s_uart_reserved = false;
 
 static void uart_mutex_ensure(void)
@@ -248,6 +265,8 @@ static bool bm1746_program_pll(uint16_t mhz)
 uint8_t BM1746_init(GlobalState * GLOBAL_STATE)
 {
     s_init_failure = NULL;
+    s_work_enabled = false;
+    s_init_generation++;
     BM1746_tmp451_reset_cache();
     ensure_parser_init();
     bm1746_stream_parser_init(&s_parser);
@@ -324,7 +343,8 @@ uint8_t BM1746_init(GlobalState * GLOBAL_STATE)
     (void)bm1746_tx_write_reg(true, 0x00u, BM1746_REG_TICKET_MASK, 16u);
     vTaskDelay(pdMS_TO_TICKS(10));
 
-    if (!bm1746_program_pll(target_mhz)) {
+    uint16_t start_mhz = target_mhz < 400u ? target_mhz : 400u;
+    if (!bm1746_program_pll(start_mhz)) {
         ESP_LOGE(TAG, "BM1746 PLL programming failed");
         s_init_failure = "BM1746 PLL init failed";
         return 0;
@@ -341,7 +361,7 @@ uint8_t BM1746_init(GlobalState * GLOBAL_STATE)
     (void)bm1746_tx_write_reg(true, 0x00u, BM1746_REG_HASH_COUNTING, 0u);
     vTaskDelay(pdMS_TO_TICKS(10));
 
-    ESP_LOGI(TAG, "BM1746 initialized at %u MHz (%d baud)", (unsigned)target_mhz, s_current_baud);
+    ESP_LOGI(TAG, "BM1746 initialized at %u MHz (%d baud); work held until ASIC temperature is valid", (unsigned)start_mhz, s_current_baud);
     return 1;
 #endif
 }
@@ -356,9 +376,24 @@ bool BM1746_send_zcash_header(uint8_t job_id, const uint8_t header140[BM1746_WOR
     ESP_LOGW(TAG, "BM1746_send_zcash_header blocked: CONFIG_HONEY_BADGER_Z1_ENABLE_MINING is off");
     return false;
 #else
-    uint8_t pkt[BM1746_WORK_PACKET_LEN];
-    bm1746_build_work_packet(pkt, job_id, header140);
-    return SERIAL_send(pkt, (int)sizeof(pkt), false) >= 0;
+    if (!s_work_enabled) {
+        return false;
+    }
+    uart_mutex_ensure();
+    if (s_uart_mutex == NULL || xSemaphoreTake(s_uart_mutex, pdMS_TO_TICKS(100)) != pdTRUE) {
+        return false;
+    }
+    bool sent = false;
+    if (s_work_enabled && !s_uart_reserved) {
+        float temp_c = BM1746_get_cached_chip_temp();
+        if (temp_c >= 1.0f && temp_c <= 75.0f) {
+            uint8_t pkt[BM1746_WORK_PACKET_LEN];
+            bm1746_build_work_packet(pkt, job_id, header140);
+            sent = SERIAL_send(pkt, (int)sizeof(pkt), false) >= 0;
+        }
+    }
+    xSemaphoreGive(s_uart_mutex);
+    return sent;
 #endif
 }
 
@@ -372,6 +407,7 @@ typedef struct {
     bm1746_tmp451_filter_t filter;
 } bm1746_tmp451_channel_t;
 
+static volatile bool s_temperature_poller_active = false;
 static bm1746_tmp451_channel_t s_tmp451_remote;
 static bm1746_tmp451_channel_t s_tmp451_local;
 /*
@@ -733,6 +769,39 @@ bool BM1746_request_tmp451_read(uint8_t tmp_reg)
 #endif
 }
 
+void BM1746_set_temperature_poller_active(bool active)
+{
+    s_temperature_poller_active = active;
+}
+
+/* Read temperature even while no pool session is connected. One register per
+ * call keeps the power management loop responsive. */
+void BM1746_poll_temperature_fallback(void)
+{
+    static uint8_t step = 0;
+    static int64_t last_us = 0;
+    static const uint8_t seq[] = {
+        BM1746_TMP451_REG_CONFIG,
+        BM1746_TMP451_REG_STATUS,
+        BM1746_TMP451_REG_REMOTE_HI,
+        BM1746_TMP451_REG_REMOTE_LO,
+        BM1746_TMP451_REG_LOCAL_HI,
+        BM1746_TMP451_REG_LOCAL_LO,
+    };
+    if (s_temperature_poller_active) {
+        step = 0;
+        return;
+    }
+    int64_t now = esp_timer_get_time();
+    int64_t gap = step == 0 ? (s_work_enabled ? 5000000LL : 1000000LL) : 60000LL;
+    if (now - last_us < gap || s_uart_reserved) {
+        return;
+    }
+    (void)BM1746_request_tmp451_read(seq[step]);
+    step = (uint8_t)((step + 1u) % (uint8_t)sizeof(seq));
+    last_us = esp_timer_get_time();
+}
+
 static float tmp451_channel_temp(const bm1746_tmp451_channel_t * ch)
 {
     if (!ch->valid) {
@@ -819,10 +888,14 @@ float BM1746_send_hash_frequency(float frequency)
     return frequency;
 #else
     uint16_t mhz = (uint16_t)(frequency + 0.5f);
-    if (bm1746_program_pll(mhz)) {
-        return (float)mhz;
+    uart_mutex_ensure();
+    if (s_uart_reserved || s_uart_mutex == NULL ||
+        xSemaphoreTake(s_uart_mutex, pdMS_TO_TICKS(300)) != pdTRUE) {
+        return -1.0f; /* UART busy; retry on a later cycle. */
     }
-    return 0.0f;
+    bool ok = !s_uart_reserved && bm1746_program_pll(mhz);
+    xSemaphoreGive(s_uart_mutex);
+    return ok ? (float)mhz : 0.0f;
 #endif
 }
 

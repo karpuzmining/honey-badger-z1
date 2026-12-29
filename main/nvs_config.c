@@ -545,6 +545,10 @@ static void z1_maybe_import_stock_config(nvs_handle_t nvs_h)
     if (!z1_bench_reset_run(&ops, &nvs_h)) {
         ESP_LOGW(TAG, "Z1 bench reset NVS I/O error");
     }
+
+    if (!z1_stock_defaults_run(&ops, &nvs_h)) {
+        ESP_LOGW(TAG, "Z1 stock defaults NVS I/O error");
+    }
 }
 
 esp_err_t nvs_config_init(void)

@@ -5,6 +5,8 @@
 #include "esp_log.h"
 #include "i2c_bitaxe.h"
 #include "sdkconfig.h"
+#include "esp_timer.h"
+#include <stdio.h>
 
 static const char * TAG = "ISL68127";
 
@@ -36,7 +38,7 @@ bool ISL68127_is_ready(void)
     return isl_ready;
 }
 
-esp_err_t ISL68127_clear_faults(void)
+static esp_err_t ISL68127_clear_faults_locked(void)
 {
     if (isl_dev_handle == NULL) {
         return ESP_ERR_INVALID_STATE;
@@ -45,7 +47,7 @@ esp_err_t ISL68127_clear_faults(void)
     return i2c_bitaxe_register_write_addr(isl_dev_handle, ISL68127_CLEAR_FAULTS);
 }
 
-esp_err_t ISL68127_init(void)
+static esp_err_t ISL68127_init_locked(void)
 {
     isl_ready = false;
     if (isl_dev_handle == NULL) {
@@ -77,7 +79,7 @@ esp_err_t ISL68127_init(void)
     return ESP_OK;
 }
 
-esp_err_t ISL68127_set_voltage(float core_voltage)
+static esp_err_t ISL68127_set_voltage_locked(float core_voltage)
 {
     if (!isl_ready) {
         ESP_LOGW(TAG, "ISL68127 set voltage skipped: regulator is not initialized");
@@ -113,7 +115,7 @@ esp_err_t ISL68127_set_voltage(float core_voltage)
     return ESP_OK;
 }
 
-int16_t ISL68127_get_voltage_mv(void)
+static int16_t ISL68127_get_voltage_mv_locked(void)
 {
     if (!isl_ready) {
         return 0;
@@ -131,7 +133,7 @@ int16_t ISL68127_get_voltage_mv(void)
     return isl68127_decode_vout(raw);
 }
 
-float ISL68127_get_temperature_c(void)
+static float ISL68127_get_temperature_c_locked(void)
 {
     if (!isl_ready) {
         return -1.0f;
@@ -165,7 +167,7 @@ static bool isl_read_signed_word(uint8_t reg, int16_t * out)
     return true;
 }
 
-bool ISL68127_get_vin_v(float * vin_v)
+static bool ISL68127_get_vin_v_locked(float * vin_v)
 {
     int16_t raw = 0;
     if (vin_v == NULL || !isl_read_signed_word(ISL68127_READ_VIN, &raw)) {
@@ -176,7 +178,7 @@ bool ISL68127_get_vin_v(float * vin_v)
     return true;
 }
 
-bool ISL68127_get_iout_a(float * iout_a)
+static bool ISL68127_get_iout_a_locked(float * iout_a)
 {
     int16_t raw = 0;
     if (iout_a == NULL || !isl_read_signed_word(ISL68127_READ_IOUT, &raw)) {
@@ -187,7 +189,7 @@ bool ISL68127_get_iout_a(float * iout_a)
     return true;
 }
 
-bool ISL68127_get_pout_w(float * pout_w)
+static bool ISL68127_get_pout_w_locked(float * pout_w)
 {
     int16_t raw = 0;
     if (pout_w == NULL || !isl_read_signed_word(ISL68127_READ_POUT, &raw)) {
@@ -196,4 +198,177 @@ bool ISL68127_get_pout_w(float * pout_w)
     uint8_t b[2] = {(uint8_t)(raw & 0xFF), (uint8_t)((raw >> 8) & 0xFF)};
     *pout_w = isl68127_decode_pout_w(b);
     return true;
+}
+
+/* Every public regulator operation owns the I2C bus for its complete transaction. */
+esp_err_t ISL68127_init(void)
+{
+    esp_err_t lock_err = i2c_bitaxe_transaction_begin();
+    if (lock_err != ESP_OK) {
+        return lock_err;
+    }
+    esp_err_t result = ISL68127_init_locked();
+    i2c_bitaxe_transaction_end();
+    return result;
+}
+
+esp_err_t ISL68127_clear_faults(void)
+{
+    esp_err_t lock_err = i2c_bitaxe_transaction_begin();
+    if (lock_err != ESP_OK) {
+        return lock_err;
+    }
+    esp_err_t result = ISL68127_clear_faults_locked();
+    i2c_bitaxe_transaction_end();
+    return result;
+}
+
+esp_err_t ISL68127_set_voltage(float core_voltage)
+{
+    esp_err_t lock_err = i2c_bitaxe_transaction_begin();
+    if (lock_err != ESP_OK) {
+        return lock_err;
+    }
+    esp_err_t result = ISL68127_set_voltage_locked(core_voltage);
+    i2c_bitaxe_transaction_end();
+    return result;
+}
+
+int16_t ISL68127_get_voltage_mv(void)
+{
+    esp_err_t lock_err = i2c_bitaxe_transaction_begin();
+    if (lock_err != ESP_OK) {
+        return 0;
+    }
+    int16_t result = ISL68127_get_voltage_mv_locked();
+    i2c_bitaxe_transaction_end();
+    return result;
+}
+
+float ISL68127_get_temperature_c(void)
+{
+    esp_err_t lock_err = i2c_bitaxe_transaction_begin();
+    if (lock_err != ESP_OK) {
+        return -1.0f;
+    }
+    float result = ISL68127_get_temperature_c_locked();
+    i2c_bitaxe_transaction_end();
+    return result;
+}
+
+bool ISL68127_get_vin_v(float *vin_v)
+{
+    esp_err_t lock_err = i2c_bitaxe_transaction_begin();
+    if (lock_err != ESP_OK) {
+        return false;
+    }
+    bool result = ISL68127_get_vin_v_locked(vin_v);
+    i2c_bitaxe_transaction_end();
+    return result;
+}
+
+bool ISL68127_get_iout_a(float *iout_a)
+{
+    esp_err_t lock_err = i2c_bitaxe_transaction_begin();
+    if (lock_err != ESP_OK) {
+        return false;
+    }
+    bool result = ISL68127_get_iout_a_locked(iout_a);
+    i2c_bitaxe_transaction_end();
+    return result;
+}
+
+bool ISL68127_get_pout_w(float *pout_w)
+{
+    esp_err_t lock_err = i2c_bitaxe_transaction_begin();
+    if (lock_err != ESP_OK) {
+        return false;
+    }
+    bool result = ISL68127_get_pout_w_locked(pout_w);
+    i2c_bitaxe_transaction_end();
+    return result;
+}
+
+
+static void isl_log_byte(const char * name, uint8_t reg)
+{
+    uint8_t v = 0;
+    esp_err_t err = i2c_bitaxe_register_read(isl_dev_handle, reg, &v, 1);
+    if (err == ESP_OK) {
+        ESP_LOGW(TAG, "%s (0x%02X) = 0x%02X", name, (unsigned)reg, (unsigned)v);
+    } else {
+        ESP_LOGW(TAG, "%s (0x%02X) read failed: %s", name, (unsigned)reg, esp_err_to_name(err));
+    }
+}
+
+esp_err_t ISL68127_read_status_word(uint16_t * status)
+{
+    if (status == NULL || !isl_ready) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    esp_err_t err = i2c_bitaxe_transaction_begin();
+    if (err != ESP_OK) {
+        return err;
+    }
+    uint8_t raw[2] = {0};
+    err = isl_select_page();
+    if (err == ESP_OK) {
+        err = i2c_bitaxe_register_read(isl_dev_handle, 0x79, raw, sizeof(raw));
+    }
+    if (err == ESP_OK) {
+        *status = (uint16_t)(raw[0] | (raw[1] << 8));
+    }
+    i2c_bitaxe_transaction_end();
+    return err;
+}
+
+void ISL68127_log_faults(const char * reason)
+{
+    static int64_t last_us = 0;
+    static bool logged = false;
+    esp_err_t err = i2c_bitaxe_transaction_begin();
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "Cannot read regulator faults (%s): %s", reason, esp_err_to_name(err));
+        return;
+    }
+    int64_t now = esp_timer_get_time();
+    if (logged && now - last_us < 5000000) {
+        i2c_bitaxe_transaction_end();
+        return;
+    }
+    logged = true;
+    last_us = now;
+
+    ESP_LOGW(TAG, "Reading ISL68127 fault status: %s", reason);
+    if (isl_dev_handle != NULL) {
+        err = isl_select_page();
+        uint8_t raw[2] = {0};
+        if (err == ESP_OK) {
+            err = i2c_bitaxe_register_read(isl_dev_handle, 0x79, raw, sizeof(raw));
+        }
+        if (err == ESP_OK) {
+            ESP_LOGW(TAG, "STATUS_WORD (0x79) = 0x%04X", (unsigned)(raw[0] | (raw[1] << 8)));
+        } else {
+            ESP_LOGE(TAG, "STATUS_WORD (0x79) read failed: %s", esp_err_to_name(err));
+        }
+        /* Keep trying each requested register even if STATUS_WORD itself failed,
+         * but stop quickly when the whole controller or bus is unreachable. */
+        if (err == ESP_OK || isl_select_page() == ESP_OK) {
+            uint8_t probe = 0;
+            if (err == ESP_OK || i2c_bitaxe_register_read(isl_dev_handle, 0x78, &probe, 1) == ESP_OK) {
+                isl_log_byte("STATUS_VOUT", 0x7A);
+                isl_log_byte("STATUS_IOUT", 0x7B);
+                isl_log_byte("STATUS_INPUT", 0x7C);
+                isl_log_byte("STATUS_TEMPERATURE", 0x7D);
+                isl_log_byte("STATUS_CML", 0x7E);
+                isl_log_byte("STATUS_OTHER", 0x7F);
+                isl_log_byte("STATUS_MFR_SPECIFIC", 0x80);
+            } else {
+                ESP_LOGE(TAG, "STATUS fault registers unavailable: regulator does not respond");
+            }
+        } else {
+            ESP_LOGE(TAG, "STATUS fault registers unavailable: PAGE 0 selection failed");
+        }
+    }
+    i2c_bitaxe_transaction_end();
 }

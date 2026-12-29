@@ -11,6 +11,9 @@ extern "C" {
 
 #define Z1_STOCK_IMPORT_MARKER_KEY      "hb_migrated"
 #define Z1_STOCK_ROT_FIX_MARKER_KEY     "hb_rot_fix"
+#define Z1_STOCK_DEFAULTS_MARKER_KEY    "hb_stock_880"
+#define Z1_STOCK_DEFAULT_VOLTAGE_MV     880u
+#define Z1_STOCK_DEFAULT_FREQ_MHZ       850u
 #define Z1_BENCH_RESET_MARKER_KEY       "hb_bench_reset"
 #define Z1_BENCH_RESET_VOLTAGE_MV       700u
 #define Z1_BENCH_RESET_FREQ_MHZ         700u
@@ -112,6 +115,10 @@ bool z1_stock_rotation_fix_run(const z1_stock_nvs_ops_t *ops, void *ctx);
 /* One-time bench reset to 700 mV / 700 MHz, auto fan, overheat cleared.
  * Runs once per device, guarded by hb_bench_reset; user changes stick after. */
 bool z1_bench_reset_run(const z1_stock_nvs_ops_t *ops, void *ctx);
+
+/* One-time migration to the operating point observed on the stock device:
+ * 880 mV, 850 MHz, fan manually fixed at 100%. Later user changes persist. */
+bool z1_stock_defaults_run(const z1_stock_nvs_ops_t *ops, void *ctx);
 
 #ifdef __cplusplus
 }

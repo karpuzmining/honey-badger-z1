@@ -8,6 +8,7 @@
 #include "INA260.h"
 #include "TPS546.h"
 #include "ISL68127.h"
+#include "i2c_bitaxe.h"
 #include "nvs_config.h"
 #include "adc.h"
 #include "driver/gpio.h"
@@ -203,12 +204,8 @@ bool VCORE_is_initialized(void)
     return vcore_initialized;
 }
 
-esp_err_t VCORE_set_voltage(GlobalState * GLOBAL_STATE, float core_voltage)
+static esp_err_t vcore_z1_set_voltage_locked(float core_voltage)
 {
-    ESP_LOGI(TAG, "Set ASIC voltage = %.3fV", core_voltage);
-
-    // Enable/disable the ASIC power enable GPIO before touching the regulator
-    if (GLOBAL_STATE->DEVICE_CONFIG.ISL68127) {
 #ifndef CONFIG_HONEY_BADGER_Z1_ENABLE_MINING
         (void)VCORE_z1_set_buck_enable(false);
         return ISL68127_set_voltage(core_voltage);
@@ -224,6 +221,25 @@ esp_err_t VCORE_set_voltage(GlobalState * GLOBAL_STATE, float core_voltage)
         ESP_RETURN_ON_ERROR(VCORE_z1_set_buck_enable(true), TAG, "Failed to enable Z1 Mini buck");
         return ISL68127_set_voltage(core_voltage);
 #endif
+    }
+
+esp_err_t VCORE_set_voltage(GlobalState * GLOBAL_STATE, float core_voltage)
+{
+    ESP_LOGI(TAG, "Set ASIC voltage = %.3fV", core_voltage);
+
+    // Enable/disable the ASIC power enable GPIO before touching the regulator
+    if (GLOBAL_STATE->DEVICE_CONFIG.ISL68127) {
+        esp_err_t lock_err = i2c_bitaxe_transaction_begin();
+        if (lock_err != ESP_OK) {
+            if (core_voltage == 0.0f) {
+                /* Emergency shutdown must still disable the buck. */
+                return VCORE_z1_set_buck_enable(false);
+            }
+            return lock_err;
+        }
+        esp_err_t err = vcore_z1_set_voltage_locked(core_voltage);
+        i2c_bitaxe_transaction_end();
+        return err;
     }
 
     if (GLOBAL_STATE->DEVICE_CONFIG.asic_enable) {

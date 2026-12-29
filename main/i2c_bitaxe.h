@@ -15,4 +15,7 @@ esp_err_t i2c_bitaxe_register_write_byte(i2c_master_dev_handle_t dev_handle, uin
 esp_err_t i2c_bitaxe_register_write_bytes(i2c_master_dev_handle_t dev_handle, uint8_t * data, uint8_t len);
 esp_err_t i2c_bitaxe_register_write_word(i2c_master_dev_handle_t dev_handle, uint8_t reg_addr, uint16_t data);
 
+esp_err_t i2c_bitaxe_transaction_begin(void);
+void i2c_bitaxe_transaction_end(void);
+
 #endif /* I2C_MASTER_H_ */

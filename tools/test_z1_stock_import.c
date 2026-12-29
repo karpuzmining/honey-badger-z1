@@ -356,6 +356,31 @@ static void test_fresh_import_marks_rotation_fix_done(void)
     assert(find_kv(&nvs, "rotation", false)->u16 == 180);
 }
 
+static void test_stock_defaults_once(void)
+{
+    mock_nvs_t nvs;
+    memset(&nvs, 0, sizeof(nvs));
+    mock_set_u8(&nvs, Z1_BENCH_RESET_MARKER_KEY, 1);
+    mock_set_u16(&nvs, "asicvoltage", 700);
+    mock_set_str(&nvs, "asicfrequency_f", "700");
+    mock_set_u8(&nvs, "autofanspeed", 1);
+    mock_set_str(&nvs, "wifissid", "KeepMe");
+
+    assert(z1_stock_defaults_run(&mock_ops, &nvs));
+    assert(find_kv(&nvs, "asicvoltage", false)->u16 == 880);
+    assert(strcmp(find_kv(&nvs, "asicfrequency_f", false)->str, "850") == 0);
+    assert(find_kv(&nvs, "asicfrequency", false)->u16 == 850);
+    assert(find_kv(&nvs, "autofanspeed", false)->u8 == 0);
+    assert(find_kv(&nvs, "manualfanspeed", false)->u16 == 100);
+    assert(find_kv(&nvs, "minfanspeed", false)->u16 == 80);
+    assert(strcmp(find_kv(&nvs, "wifissid", false)->str, "KeepMe") == 0);
+
+    mock_set_u16(&nvs, "asicvoltage", 820);
+    assert(z1_bench_reset_run(&mock_ops, &nvs));
+    assert(z1_stock_defaults_run(&mock_ops, &nvs));
+    assert(find_kv(&nvs, "asicvoltage", false)->u16 == 820);
+}
+
 int main(void)
 {
     test_full_import_and_idempotency();
@@ -366,6 +391,7 @@ int main(void)
     test_rotation_fix_corrects_stored_180_once();
     test_rotation_fix_leaves_other_values();
     test_fresh_import_marks_rotation_fix_done();
+    test_stock_defaults_once();
     printf("PASS: z1_stock_import host tests\n");
     return 0;
 }

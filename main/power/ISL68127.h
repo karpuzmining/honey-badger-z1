@@ -23,4 +23,7 @@ bool ISL68127_get_vin_v(float * vin_v);
 bool ISL68127_get_iout_a(float * iout_a);
 bool ISL68127_get_pout_w(float * pout_w);
 
+esp_err_t ISL68127_read_status_word(uint16_t * status);
+void ISL68127_log_faults(const char * reason);
+
 #endif /* ISL68127_H_ */

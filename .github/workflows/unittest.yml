@@ -87,6 +87,19 @@ jobs:
             -o /tmp/test_isl68127_decode tools/test_isl68127_decode.c main/power/z1_power_seq.c
           /tmp/test_isl68127_decode
 
+      - name: Test Z1 Mini temperature-gated voltage and frequency ramp
+        run: |
+          gcc -std=c11 -Wall -Wextra -Werror -I main/power \
+            -o /tmp/test_z1_ramp tools/test_z1_ramp.c -lm
+          /tmp/test_z1_ramp
+
+      - name: Test ISL68127 serialized PMBus transactions and fault reads
+        run: |
+          gcc -std=c11 -Wall -Wextra -Werror -DCONFIG_HONEY_BADGER_Z1_ENABLE_MINING=1 \
+            -I tools/isl_stubs -I tools -I main/power -I main \
+            -o /tmp/test_isl68127_driver tools/test_isl68127_driver.c main/power/ISL68127.c -pthread
+          /tmp/test_isl68127_driver
+
       - name: esp-idf build
         uses: espressif/esp-idf-ci-action@v1
         with:

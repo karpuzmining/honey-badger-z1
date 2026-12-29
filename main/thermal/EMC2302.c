@@ -51,6 +51,17 @@ esp_err_t EMC2302_init_addr(uint8_t i2c_addr)
 
     ESP_LOGI(TAG, "EMC2302 init");
 
+    if (i2c_addr == EMC2302_I2CADDR_Z1MINI) {
+        /* Stock Vimu Z1 Mini EMC2302 initialization. */
+        ESP_RETURN_ON_ERROR(i2c_bitaxe_register_write_byte(EMC2302_dev_handle, EMC2302_PWM_OUTPUT, 3), TAG, "Failed to set Z1 PWM output");
+        ESP_RETURN_ON_ERROR(i2c_bitaxe_register_write_byte(EMC2302_dev_handle, EMC2302_PWM_BASEF123, 9), TAG, "Failed to set Z1 PWM frequency");
+        ESP_RETURN_ON_ERROR(i2c_bitaxe_register_write_byte(EMC2302_dev_handle, EMC2302_FAN1_CONFIG1, 8), TAG, "Failed to configure Z1 fan 1");
+        ESP_RETURN_ON_ERROR(i2c_bitaxe_register_write_byte(EMC2302_dev_handle, EMC2302_FAN2_CONFIG1, 8), TAG, "Failed to configure Z1 fan 2");
+        fan1_multiplier = TACH_MULTIPLIERS[RNG_500_RPM];
+        fan2_multiplier = TACH_MULTIPLIERS[RNG_500_RPM];
+        return ESP_OK;
+    }
+
     // Set the minimum fan speed measured and reported to 500 RPM
     ESP_RETURN_ON_ERROR(set_fan_range(EMC2302_FAN1_CONFIG1, RNG_500_RPM, &fan1_multiplier), TAG, "Failed to set fan 1 config");
     ESP_RETURN_ON_ERROR(set_fan_range(EMC2302_FAN2_CONFIG1, RNG_500_RPM, &fan2_multiplier), TAG, "Failed to set fan 2 config");

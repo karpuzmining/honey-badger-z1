@@ -801,3 +801,30 @@ bool z1_bench_reset_run(const z1_stock_nvs_ops_t *ops, void *ctx)
     }
     return ops->commit(ctx);
 }
+
+bool z1_stock_defaults_run(const z1_stock_nvs_ops_t *ops, void *ctx)
+{
+    if (!ops || !ops->get_u8 || !ops->set_u8 || !ops->set_u16 || !ops->set_str || !ops->commit) {
+        return false;
+    }
+    uint8_t done = 0;
+    if (ops->get_u8(ctx, Z1_STOCK_DEFAULTS_MARKER_KEY, &done) && done != 0) {
+        return true;
+    }
+    char freq_buf[16];
+    snprintf(freq_buf, sizeof(freq_buf), "%u", (unsigned)Z1_STOCK_DEFAULT_FREQ_MHZ);
+    if (!ops->set_u16(ctx, "asicvoltage", Z1_STOCK_DEFAULT_VOLTAGE_MV) ||
+        !ops->set_str(ctx, "asicfrequency_f", freq_buf) ||
+        !ops->set_u16(ctx, "asicfrequency", Z1_STOCK_DEFAULT_FREQ_MHZ) ||
+        !ops->set_u8(ctx, "autofanspeed", 0u) ||
+        !ops->set_u16(ctx, "manualfanspeed", 100u) ||
+        !ops->set_u16(ctx, "minfanspeed", 80u) ||
+        !ops->set_u8(ctx, Z1_BENCH_RESET_MARKER_KEY, 1u) ||
+        !ops->commit(ctx)) {
+        return false;
+    }
+    if (!ops->set_u8(ctx, Z1_STOCK_DEFAULTS_MARKER_KEY, 1u)) {
+        return false;
+    }
+    return ops->commit(ctx);
+}

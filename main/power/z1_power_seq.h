@@ -11,7 +11,7 @@
  */
 #define Z1_POWER_MIN_MV                  700u
 #define Z1_POWER_MAX_MV                  1200u
-#define Z1_POWER_DEFAULT_MV              780u
+#define Z1_POWER_DEFAULT_MV              880u
 
 #define Z1_POWER_PRE_ENABLE_DELAY1_MS    25u
 #define Z1_POWER_PRE_ENABLE_DELAY2_MS    5u
@@ -47,7 +47,7 @@ typedef struct {
     void (*delay_ms)(uint32_t ms, void * ctx);
 } z1_power_ops_t;
 
-/* Resolve requested voltage against [700, 1200] mV, falling back to 780 mV (stock 0x42016cb1). */
+/* Resolve requested voltage against [700, 1200] mV, falling back to the observed stock operating point, 880 mV. */
 uint16_t z1_power_resolve_target_mv(uint16_t requested_mv);
 
 /* True when measured_mv > 0 and |measured_mv - target_mv| <= 30 mV (stock 0x42016d26). */
