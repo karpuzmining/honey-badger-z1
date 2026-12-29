@@ -5,6 +5,7 @@ SRCS
     "main.c"
     "log_buffer.c"
     "nvs_config.c"
+    "z1_stock_import.c"
     "display.c"
     "display_oled.c"
     "display_st7789.c"

@@ -70,6 +70,12 @@ jobs:
             -o /tmp/test_z1_power_seq_on tools/test_z1_power_seq.c main/power/z1_power_seq.c
           /tmp/test_z1_power_seq_on
 
+      - name: Test Z1 Mini stock json_cfg one-time import
+        run: |
+          gcc -std=c11 -Wall -Wextra -Werror -I main \
+            -o /tmp/test_z1_stock_import tools/test_z1_stock_import.c main/z1_stock_import.c
+          /tmp/test_z1_stock_import
+
       - name: esp-idf build
         uses: espressif/esp-idf-ci-action@v1
         with:

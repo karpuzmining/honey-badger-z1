@@ -1,4 +1,5 @@
 #include "nvs_config.h"
+#include "z1_stock_import.h"
 #include "sv2_protocol.h"
 #include "global_state.h"
 #include "cJSON.h"
@@ -469,6 +470,69 @@ static void nvs_task(void *pvParameters)
     }
 }
 
+
+static bool z1_nvs_get_u8_cb(void *ctx, const char *key, uint8_t *out)
+{
+    return nvs_get_u8(*(nvs_handle_t *)ctx, key, out) == ESP_OK;
+}
+
+static bool z1_nvs_set_u8_cb(void *ctx, const char *key, uint8_t val)
+{
+    return nvs_set_u8(*(nvs_handle_t *)ctx, key, val) == ESP_OK;
+}
+
+static bool z1_nvs_set_u16_cb(void *ctx, const char *key, uint16_t val)
+{
+    return nvs_set_u16(*(nvs_handle_t *)ctx, key, val) == ESP_OK;
+}
+
+static bool z1_nvs_set_u64_cb(void *ctx, const char *key, uint64_t val)
+{
+    return nvs_set_u64(*(nvs_handle_t *)ctx, key, val) == ESP_OK;
+}
+
+static bool z1_nvs_set_str_cb(void *ctx, const char *key, const char *val)
+{
+    return nvs_set_str(*(nvs_handle_t *)ctx, key, val) == ESP_OK;
+}
+
+static bool z1_nvs_get_blob_cb(void *ctx, const char *key, void *out_buf, size_t *inout_len)
+{
+    return nvs_get_blob(*(nvs_handle_t *)ctx, key, out_buf, inout_len) == ESP_OK;
+}
+
+static bool z1_nvs_commit_cb(void *ctx)
+{
+    return nvs_commit(*(nvs_handle_t *)ctx) == ESP_OK;
+}
+
+static void z1_maybe_import_stock_config(nvs_handle_t nvs_h)
+{
+    if (strcmp(CONFIG_DEFAULT_BOARD_VERSION, "810") != 0) {
+        return;
+    }
+
+    const z1_stock_nvs_ops_t ops = {
+        .get_u8 = z1_nvs_get_u8_cb,
+        .set_u8 = z1_nvs_set_u8_cb,
+        .set_u16 = z1_nvs_set_u16_cb,
+        .set_u64 = z1_nvs_set_u64_cb,
+        .set_str = z1_nvs_set_str_cb,
+        .get_blob = z1_nvs_get_blob_cb,
+        .commit = z1_nvs_commit_cb,
+    };
+
+    size_t imported = 0;
+    z1_stock_import_result_t res = z1_stock_import_run(&ops, &nvs_h, &imported);
+    if (res == Z1_STOCK_IMPORT_OK) {
+        ESP_LOGI(TAG, "imported %u settings from stock", (unsigned)imported);
+    } else if (res == Z1_STOCK_IMPORT_PARSE_ERROR) {
+        ESP_LOGW(TAG, "stock config parse failed; skipping import");
+    } else if (res == Z1_STOCK_IMPORT_IO_ERROR) {
+        ESP_LOGW(TAG, "stock config import NVS I/O error");
+    }
+}
+
 esp_err_t nvs_config_init(void)
 {
     esp_err_t err = nvs_flash_init();
@@ -493,6 +557,8 @@ esp_err_t nvs_config_init(void)
     } else {
         ESP_LOGE(TAG, "Error getting NVS stats: %s\n", esp_err_to_name(err));
     }
+
+    z1_maybe_import_stock_config(handle);
 
     // Load all
     for (NvsConfigKey key = 0; key < NVS_CONFIG_COUNT; key++) {
