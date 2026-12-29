@@ -116,6 +116,16 @@ jobs:
             exit 1
           fi
 
+  display-test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v6
+      - name: Render and check every Honey Badger display glyph
+        run: |
+          git clone --depth 1 --branch v9.5.0 https://github.com/lvgl/lvgl.git /tmp/hb-lvgl
+          python3 tools/test_hb_display.py --lvgl /tmp/hb-lvgl --out /tmp/hb-display-test
+
   frontend-test:
     runs-on: ubuntu-latest
     steps:

@@ -1,4 +1,5 @@
 #include <inttypes.h>
+#include <math.h>
 #include <string.h>
 #include "esp_log.h"
 #include "esp_err.h"
@@ -7,6 +8,7 @@
 #include "esp_lvgl_port.h"
 #include "global_state.h"
 #include "screen.h"
+#include "hb_exact_display.h"
 #include "nvs_config.h"
 #include "display.h"
 #include "connect.h"
@@ -36,8 +38,6 @@ typedef enum {
 
 #define SCR_CAROUSEL_START SCR_URLS
 
-extern const lv_img_dsc_t honey_badger_logo;
-extern const lv_img_dsc_t zcash_logo;
 extern const lv_img_dsc_t identify_text;
 extern const lv_font_t ui_font_DigitalNumbers16;
 extern const lv_font_t ui_font_DigitalNumbers28;
@@ -88,6 +88,8 @@ static lv_obj_t *wifi_rssi_value_label;
 static lv_obj_t *wifi_signal_strength_label;
 static lv_obj_t *wifi_uptime_label;
 
+static lv_obj_t *hb_frame;
+static int64_t hb_splash_started_us;
 static lv_obj_t *notification_label;
 static lv_obj_t *identify_image;
 
@@ -311,46 +313,8 @@ static lv_obj_t * create_scr_connection(const char * ssid, const char * ap_ssid)
     return scr;
 }
 
-static void create_honey_badger_badge(lv_obj_t * scr, int32_t x, int32_t y)
-{
-    lv_obj_t * img = lv_img_create(scr);
-    lv_img_set_src(img, &honey_badger_logo);
-    lv_obj_set_pos(img, x, y);
-    lv_obj_remove_flag(img, LV_OBJ_FLAG_SCROLLABLE);
-}
-
-static void create_honey_badger_header(lv_obj_t * scr)
-{
-    /* Enlarge the existing title font by 1.75x without adding another font. */
-    lv_obj_t * zec = lv_img_create(scr);
-    lv_img_set_src(zec, &zcash_logo);
-    lv_obj_set_pos(zec, 12, 7);
-
-    lv_obj_t * title = create_positioned_label(scr, 63, 14, 132, 16, &ui_font_OpenSansBold14,
-                                               "HONEY BADGER Z1", LV_TEXT_ALIGN_LEFT);
-    lv_obj_set_style_transform_pivot_x(title, 0, LV_PART_MAIN);
-    lv_obj_set_style_transform_pivot_y(title, 0, LV_PART_MAIN);
-    lv_obj_set_style_transform_scale_x(title, 448, LV_PART_MAIN);
-    lv_obj_set_style_transform_scale_y(title, 448, LV_PART_MAIN);
-
-    lv_obj_t * line = lv_obj_create(scr);
-    lv_obj_remove_style_all(line);
-    lv_obj_set_pos(line, 9, 51);
-    lv_obj_set_size(line, 302, 1);
-    lv_obj_set_style_bg_color(line, lv_color_hex(HB_DISPLAY_BLUE), LV_PART_MAIN);
-    lv_obj_set_style_bg_opa(line, LV_OPA_COVER, LV_PART_MAIN);
-    lv_obj_remove_flag(line, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
-}
-
 static lv_obj_t * create_scr_honey_badger_logo(void) {
-    lv_obj_t * scr = lv_obj_create(NULL);
-    lv_obj_set_style_pad_all(scr, 0, LV_PART_MAIN);
-    lv_obj_remove_flag(scr, LV_OBJ_FLAG_SCROLLABLE);
-
-    create_honey_badger_header(scr);
-    create_honey_badger_badge(scr, (320 - 86) / 2, 60);
-
-    return scr;
+    return hb_exact_create_splash();
 }
 
 static lv_obj_t * create_scr_urls() {
@@ -373,33 +337,7 @@ static lv_obj_t * create_scr_urls() {
 
 static lv_obj_t * create_scr_stats() {
     if (use_stats_background()) {
-        lv_obj_t * scr = lv_obj_create(NULL);
-        lv_obj_set_style_pad_all(scr, 0, LV_PART_MAIN);
-        lv_obj_set_style_border_opa(scr, LV_OPA_TRANSP, LV_PART_MAIN);
-        lv_obj_remove_flag(scr, LV_OBJ_FLAG_SCROLLABLE);
-
-        create_honey_badger_header(scr);
-        create_honey_badger_badge(scr, 12, 60);
-
-        create_positioned_label(scr, 116, 61, 194, 16, &ui_font_OpenSansBold14, "HASHRATE", LV_TEXT_ALIGN_LEFT);
-        create_positioned_label(scr, 260, 61, 50, 16, &ui_font_OpenSansBold14, "KSol/s", LV_TEXT_ALIGN_RIGHT);
-        stats_hashrate_label = create_positioned_label(scr, 116, 79, 192, 36, &ui_font_DigitalNumbers28, "--", LV_TEXT_ALIGN_CENTER);
-        lv_obj_set_style_text_color(stats_hashrate_label, lv_color_white(), LV_PART_MAIN);
-        /* Draw the same digits again 1 px to the right for a bolder number. */
-        stats_hashrate_bold_label = create_positioned_label(scr, 117, 79, 192, 36, &ui_font_DigitalNumbers28, "--", LV_TEXT_ALIGN_CENTER);
-        lv_obj_set_style_text_color(stats_hashrate_bold_label, lv_color_white(), LV_PART_MAIN);
-
-        create_positioned_label(scr, 116, 121, 68, 15, &ui_font_OpenSansBold13, "BEST DIFF", LV_TEXT_ALIGN_LEFT);
-        create_positioned_label(scr, 190, 121, 56, 15, &ui_font_OpenSansBold13, "ASIC", LV_TEXT_ALIGN_CENTER);
-        create_positioned_label(scr, 252, 121, 58, 15, &ui_font_OpenSansBold13, "VR", LV_TEXT_ALIGN_RIGHT);
-
-        stats_difficulty_label = create_positioned_label(scr, 116, 140, 68, 16, &ui_font_OpenSansBold14, "--", LV_TEXT_ALIGN_LEFT);
-        stats_temp_label = create_positioned_label(scr, 190, 140, 56, 16, &ui_font_OpenSansBold14, "--", LV_TEXT_ALIGN_CENTER);
-        lv_obj_set_style_text_color(stats_temp_label, lv_color_hex(HB_DISPLAY_LIME), LV_PART_MAIN);
-        stats_vr_temp_label = create_positioned_label(scr, 252, 140, 58, 16, &ui_font_OpenSansBold14, "--", LV_TEXT_ALIGN_RIGHT);
-        lv_obj_set_style_text_color(stats_vr_temp_label, lv_color_hex(HB_DISPLAY_LIME), LV_PART_MAIN);
-
-        return scr;
+        return hb_exact_create_main();
     }
 
     lv_obj_t * scr = create_flex_screen(4);
@@ -474,6 +412,7 @@ static void scr_create_overlay()
          * Draw the frame inside the logical 320x170 area, above every screen
          * and transition, without shifting any screen content. */
         lv_obj_t * frame = lv_obj_create(lv_layer_sys());
+        hb_frame = frame;
         lv_obj_remove_style_all(frame);
         lv_obj_set_pos(frame, 0, 0);
         lv_obj_set_size(frame, lv_display_get_horizontal_resolution(NULL), lv_display_get_vertical_resolution(NULL));
@@ -492,6 +431,11 @@ static bool screen_show(screen_t screen)
 {
     if (!lvgl_port_lock(0)) {
         return false;
+    }
+
+    if (hb_frame) {
+        bool exact = screen == SCR_STATS || screen == SCR_HONEY_BADGER_LOGO || screen == SCR_HONEY_BADGER_LOGO_ALT;
+        lv_obj_set_flag(hb_frame, LV_OBJ_FLAG_HIDDEN, exact);
     }
 
     if (SCR_CAROUSEL_START > screen) {
@@ -522,42 +466,33 @@ static bool screen_show(screen_t screen)
     return is_valid;
 }
 
-static void format_temp_label(lv_obj_t * label, float temp)
-{
-    if (temp > 0) {
-        lv_label_set_text_fmt(label, "%.1fC", temp);
-    } else {
-        lv_label_set_text(label, "--");
-    }
-}
-
 static void update_stats_background_labels(SystemModule * module, PowerManagementModule * power_management)
 {
     if (!use_stats_background()) {
         return;
     }
 
-    if (module->current_hashrate >= 100.0f) {
-        lv_label_set_text_fmt(stats_hashrate_label, "%.0f", module->current_hashrate);
-    } else {
-        lv_label_set_text_fmt(stats_hashrate_label, "%.1f", module->current_hashrate);
-    }
-
-    if (stats_hashrate_bold_label) {
-        lv_label_set_text(stats_hashrate_bold_label, lv_label_get_text(stats_hashrate_label));
-    }
-
-    if (module->best_session_diff_string[0] != '\0') {
-        lv_label_set_text(stats_difficulty_label, module->best_session_diff_string);
-    } else {
-        lv_label_set_text(stats_difficulty_label, "--");
-    }
-
     float temp = power_management->chip_temp2_avg > power_management->chip_temp_avg
         ? power_management->chip_temp2_avg
         : power_management->chip_temp_avg;
-    format_temp_label(stats_temp_label, temp);
-    format_temp_label(stats_vr_temp_label, power_management->vr_temp);
+    hb_exact_status_t status = HB_EXACT_IDLE;
+    if (module->hardware_fault || module->mining_fault || module->power_fault || module->overheat_mode) {
+        status = HB_EXACT_FAULT;
+    } else if (GLOBAL_STATE->ASIC_initalized && !module->mining_paused) {
+        status = HB_EXACT_RUN;
+    }
+    int64_t elapsed = esp_timer_get_time() - module->start_time_us;
+    hb_exact_values_t values = {
+        .hashrate = module->current_hashrate,
+        .temperature = temp,
+        .power = power_management->power,
+        .core_mv = power_management->core_voltage,
+        .frequency = power_management->actual_frequency,
+        .ip = module->ip_addr_str,
+        .uptime = elapsed > 0 ? (uint32_t)(elapsed / 1000000) : 0,
+        .status = status,
+    };
+    hb_exact_update(&values);
 }
 
 void screen_next()
@@ -611,6 +546,12 @@ static void screen_update_cb(lv_timer_t * timer)
     }
 
     display_on(enable_display);
+
+    if (is_large_display() && current_screen == SCR_HONEY_BADGER_LOGO &&
+        esp_timer_get_time() - hb_splash_started_us < 3000000 &&
+        !module->overheat_mode && !module->is_firmware_update && !module->hardware_fault) {
+        return;
+    }
 
     if (GLOBAL_STATE->SELF_TEST_MODULE.is_active) {
         SelfTestModule * self_test = &GLOBAL_STATE->SELF_TEST_MODULE;
@@ -950,6 +891,12 @@ esp_err_t screen_start(GlobalState * global_state)
             }
 
             scr_create_overlay();
+
+            if (is_large_display()) {
+                hb_splash_started_us = esp_timer_get_time();
+                lv_screen_load(screens[SCR_HONEY_BADGER_LOGO]);
+                if (hb_frame) lv_obj_add_flag(hb_frame, LV_OBJ_FLAG_HIDDEN);
+            }
 
             lv_timer_create(screen_update_cb, SCREEN_UPDATE_MS, NULL);
 

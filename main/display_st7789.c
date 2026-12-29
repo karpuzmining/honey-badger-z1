@@ -151,6 +151,8 @@ static esp_err_t st7789_init_panel(GlobalState * GLOBAL_STATE,
     out_disp_cfg->color_format = LV_COLOR_FORMAT_RGB565;
     out_disp_cfg->flags.buff_dma = true;
     out_disp_cfg->flags.buff_spiram = true;
+    /* LVGL blends native RGB565. The panel receives each pixel high byte first. */
+    out_disp_cfg->flags.swap_bytes = true;
 
     return ESP_OK;
 }
