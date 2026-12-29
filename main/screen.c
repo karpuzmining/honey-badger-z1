@@ -29,13 +29,15 @@ typedef enum {
 } screen_t;
 
 #define SCREEN_UPDATE_MS 500
+#define HB_DISPLAY_BLUE 0x48A2EC
+#define HB_DISPLAY_LIME 0x9EFF00
+#define HB_DISPLAY_BORDER 2
 #define BUTTON_WAKE_MS 5000
 
 #define SCR_CAROUSEL_START SCR_URLS
 
 extern const lv_img_dsc_t honey_badger_logo;
 extern const lv_img_dsc_t identify_text;
-extern const lv_img_dsc_t honey_badger_background;
 extern const lv_font_t ui_font_DigitalNumbers16;
 extern const lv_font_t ui_font_DigitalNumbers28;
 extern const lv_font_t ui_font_OpenSansBold13;
@@ -154,7 +156,7 @@ static lv_obj_t * create_positioned_label(
     lv_label_set_long_mode(label, LV_LABEL_LONG_CLIP);
     lv_obj_set_style_pad_all(label, 0, LV_PART_MAIN);
     lv_obj_set_style_bg_opa(label, LV_OPA_TRANSP, LV_PART_MAIN);
-    lv_obj_set_style_text_color(label, lv_color_white(), LV_PART_MAIN);
+    lv_obj_set_style_text_color(label, lv_color_hex(HB_DISPLAY_BLUE), LV_PART_MAIN);
     lv_obj_set_style_text_align(label, align, LV_PART_MAIN);
     lv_obj_set_style_text_font(label, font, LV_PART_MAIN);
     lv_obj_set_style_text_line_space(label, 0, LV_PART_MAIN);
@@ -231,7 +233,7 @@ static lv_obj_t * create_screen_with_qr(const char * ap_ssid, int expected_lines
     lv_obj_set_flex_flow(text_cont, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(text_cont, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
     lv_obj_set_flex_grow(text_cont, 1);
-    lv_obj_set_height(text_cont, LV_VER_RES);
+    lv_obj_set_height(text_cont, is_large_display() ? LV_PCT(100) : LV_VER_RES);
 
     // Give text a bit more space on larger displays
     if (screen_lines > expected_lines) lv_obj_set_style_pad_row(text_cont, 1, LV_PART_MAIN);
@@ -307,18 +309,33 @@ static lv_obj_t * create_scr_connection(const char * ssid, const char * ap_ssid)
     return scr;
 }
 
+static void create_honey_badger_badge(lv_obj_t * scr)
+{
+    lv_obj_t * frame = lv_obj_create(scr);
+    lv_obj_remove_style_all(frame);
+    lv_obj_set_pos(frame, 6, (lv_display_get_vertical_resolution(NULL) - 154) / 2);
+    lv_obj_set_size(frame, 133, 154);
+    lv_obj_set_style_bg_color(frame, lv_color_black(), LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(frame, LV_OPA_COVER, LV_PART_MAIN);
+    lv_obj_set_style_border_width(frame, 2, LV_PART_MAIN);
+    lv_obj_set_style_border_color(frame, lv_color_hex(HB_DISPLAY_BLUE), LV_PART_MAIN);
+    lv_obj_set_style_border_opa(frame, LV_OPA_COVER, LV_PART_MAIN);
+    lv_obj_remove_flag(frame, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+
+    lv_obj_t * img = lv_img_create(frame);
+    lv_img_set_src(img, &honey_badger_logo);
+    lv_obj_set_pos(img, 0, 0);
+}
+
 static lv_obj_t * create_scr_honey_badger_logo(void) {
     lv_obj_t * scr = lv_obj_create(NULL);
     lv_obj_set_style_pad_all(scr, 0, LV_PART_MAIN);
+    lv_obj_remove_flag(scr, LV_OBJ_FLAG_SCROLLABLE);
 
-    lv_obj_t *img = lv_img_create(scr);
-    lv_img_set_src(img, &honey_badger_logo);
-    lv_obj_align(img, LV_ALIGN_LEFT_MID, 6, 0);
+    create_honey_badger_badge(scr);
 
-    lv_obj_t *label1 = lv_label_create(scr);
-    lv_label_set_text(label1, "HONEY BADGER Z1");
-    lv_obj_set_style_text_font(label1, &ui_font_OpenSansBold14, LV_PART_MAIN);
-    lv_obj_align(label1, LV_ALIGN_RIGHT_MID, -12, 0);
+    create_positioned_label(scr, 146, (lv_display_get_vertical_resolution(NULL) - 16) / 2,
+                                              164, 16, &ui_font_OpenSansBold14, "HONEY BADGER Z1", LV_TEXT_ALIGN_CENTER);
 
     return scr;
 }
@@ -348,21 +365,22 @@ static lv_obj_t * create_scr_stats() {
         lv_obj_set_style_border_opa(scr, LV_OPA_TRANSP, LV_PART_MAIN);
         lv_obj_remove_flag(scr, LV_OBJ_FLAG_SCROLLABLE);
 
-        lv_obj_t * bg = lv_img_create(scr);
-        lv_img_set_src(bg, &honey_badger_background);
-        lv_obj_align(bg, LV_ALIGN_CENTER, 0, 0);
-        lv_obj_move_background(bg);
+        create_honey_badger_badge(scr);
 
-        /* Approved Honey Badger Z1 layout: static title, labels, badge and
-         * KSol/s are part of the background image. Only live values are labels. */
-        stats_hashrate_label = create_positioned_label(scr, 140, 47, 164, 36, &ui_font_DigitalNumbers28, "--", LV_TEXT_ALIGN_RIGHT);
-        lv_obj_set_style_text_color(stats_hashrate_label, lv_color_hex(0x9EFF00), LV_PART_MAIN);
-        stats_difficulty_label = create_positioned_label(scr, 140, 143, 44, 16, &ui_font_OpenSansBold14, "--", LV_TEXT_ALIGN_LEFT);
-        lv_obj_set_style_text_color(stats_difficulty_label, lv_color_black(), LV_PART_MAIN);
-        stats_temp_label = create_positioned_label(scr, 186, 143, 54, 16, &ui_font_OpenSansBold14, "--", LV_TEXT_ALIGN_CENTER);
-        lv_obj_set_style_text_color(stats_temp_label, lv_color_black(), LV_PART_MAIN);
-        stats_vr_temp_label = create_positioned_label(scr, 242, 143, 62, 16, &ui_font_OpenSansBold14, "--", LV_TEXT_ALIGN_RIGHT);
-        lv_obj_set_style_text_color(stats_vr_temp_label, lv_color_black(), LV_PART_MAIN);
+        create_positioned_label(scr, 146, 10, 164, 16, &ui_font_OpenSansBold14, "HONEY BADGER Z1", LV_TEXT_ALIGN_CENTER);
+        create_positioned_label(scr, 146, 36, 164, 16, &ui_font_OpenSansBold14, "HASHRATE", LV_TEXT_ALIGN_LEFT);
+        stats_hashrate_label = create_positioned_label(scr, 146, 52, 164, 36, &ui_font_DigitalNumbers28, "--", LV_TEXT_ALIGN_RIGHT);
+        create_positioned_label(scr, 146, 88, 164, 16, &ui_font_OpenSansBold14, "KSol/s", LV_TEXT_ALIGN_RIGHT);
+
+        create_positioned_label(scr, 145, 116, 66, 15, &ui_font_OpenSansBold13, "BEST DIFF", LV_TEXT_ALIGN_LEFT);
+        create_positioned_label(scr, 213, 116, 47, 15, &ui_font_OpenSansBold13, "ASIC", LV_TEXT_ALIGN_CENTER);
+        create_positioned_label(scr, 262, 116, 49, 15, &ui_font_OpenSansBold13, "VR", LV_TEXT_ALIGN_RIGHT);
+
+        stats_difficulty_label = create_positioned_label(scr, 145, 134, 66, 16, &ui_font_OpenSansBold14, "--", LV_TEXT_ALIGN_LEFT);
+        stats_temp_label = create_positioned_label(scr, 213, 134, 47, 16, &ui_font_OpenSansBold13, "--", LV_TEXT_ALIGN_CENTER);
+        lv_obj_set_style_text_color(stats_temp_label, lv_color_hex(HB_DISPLAY_LIME), LV_PART_MAIN);
+        stats_vr_temp_label = create_positioned_label(scr, 262, 134, 49, 16, &ui_font_OpenSansBold13, "--", LV_TEXT_ALIGN_RIGHT);
+        lv_obj_set_style_text_color(stats_vr_temp_label, lv_color_hex(HB_DISPLAY_LIME), LV_PART_MAIN);
 
         return scr;
     }
@@ -431,8 +449,26 @@ static void scr_create_overlay()
 
     notification_label = lv_label_create(lv_layer_top());
     lv_label_set_text(notification_label, "");
-    lv_obj_set_style_text_color(notification_label, lv_color_white(), LV_PART_MAIN);
-    lv_obj_align(notification_label, LV_ALIGN_TOP_RIGHT, 0, 0);
+    lv_obj_set_style_text_color(notification_label, is_large_display() ? lv_color_hex(HB_DISPLAY_BLUE) : lv_color_white(), LV_PART_MAIN);
+    if (is_large_display()) {
+        lv_obj_align(notification_label, LV_ALIGN_TOP_RIGHT, -8, 4);
+
+        /* The panel driver applies the (0, 35) gap to the whole framebuffer.
+         * Draw the frame inside the logical 320x170 area, above every screen
+         * and transition, without shifting any screen content. */
+        lv_obj_t * frame = lv_obj_create(lv_layer_sys());
+        lv_obj_remove_style_all(frame);
+        lv_obj_set_pos(frame, 0, 0);
+        lv_obj_set_size(frame, lv_display_get_horizontal_resolution(NULL), lv_display_get_vertical_resolution(NULL));
+        lv_obj_set_style_bg_opa(frame, LV_OPA_TRANSP, LV_PART_MAIN);
+        lv_obj_set_style_border_width(frame, HB_DISPLAY_BORDER, LV_PART_MAIN);
+        lv_obj_set_style_border_color(frame, lv_color_hex(HB_DISPLAY_BLUE), LV_PART_MAIN);
+        lv_obj_set_style_border_opa(frame, LV_OPA_COVER, LV_PART_MAIN);
+        lv_obj_set_style_radius(frame, 0, LV_PART_MAIN);
+        lv_obj_remove_flag(frame, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+    } else {
+        lv_obj_align(notification_label, LV_ALIGN_TOP_RIGHT, 0, 0);
+    }
 }
 
 static bool screen_show(screen_t screen)
@@ -572,8 +608,13 @@ static void screen_update_cb(lv_timer_t * timer)
     if (is_identify_mode == lv_obj_has_flag(identify_image, LV_OBJ_FLAG_HIDDEN)) {
         lv_obj_set_flag(identify_image, LV_OBJ_FLAG_HIDDEN, !is_identify_mode);
         lv_obj_set_style_bg_opa(lv_layer_top(), is_identify_mode ? LV_OPA_COVER : LV_OPA_TRANSP, LV_PART_MAIN);
-        lv_obj_set_style_bg_color(lv_layer_top(), is_identify_mode ? lv_color_black() : lv_color_white(), LV_STATE_DEFAULT);
-        lv_obj_set_style_text_color(notification_label, is_identify_mode ? lv_color_white() : lv_color_black(), LV_PART_MAIN);
+        if (is_large_display()) {
+            lv_obj_set_style_bg_color(lv_layer_top(), lv_color_black(), LV_STATE_DEFAULT);
+            lv_obj_set_style_text_color(notification_label, lv_color_hex(HB_DISPLAY_BLUE), LV_PART_MAIN);
+        } else {
+            lv_obj_set_style_bg_color(lv_layer_top(), is_identify_mode ? lv_color_black() : lv_color_white(), LV_STATE_DEFAULT);
+            lv_obj_set_style_text_color(notification_label, is_identify_mode ? lv_color_white() : lv_color_black(), LV_PART_MAIN);
+        }
     }
 
     if (module->is_firmware_update) {
@@ -827,6 +868,27 @@ static void uptime_update_cb(lv_timer_t * timer)
     }
 }
 
+/* Apply the Honey Badger colors to every large-display screen. */
+static void hb_constrain_status_children(lv_obj_t * obj)
+{
+    uint32_t count = lv_obj_get_child_count(obj);
+    for (uint32_t i = 0; i < count; i++) {
+        lv_obj_t * child = lv_obj_get_child(obj, (int32_t)i);
+        if (lv_obj_check_type(child, &lv_label_class) &&
+            lv_obj_get_style_width(child, LV_PART_MAIN) == LV_HOR_RES) {
+            /* Several status labels request the full display width. Keep them
+             * inside the padded screen area and its border. */
+            lv_obj_set_width(child, LV_PCT(100));
+        }
+        else if (lv_obj_check_type(child, &lv_label_class)) {
+            /* Wrap status text within the screen instead of running under
+             * the display border. */
+            lv_obj_set_style_max_width(child, LV_PCT(100), LV_PART_MAIN);
+        }
+        hb_constrain_status_children(child);
+    }
+}
+
 esp_err_t screen_start(GlobalState * global_state)
 {
     if (lvgl_port_lock(0)) {
@@ -849,6 +911,22 @@ esp_err_t screen_start(GlobalState * global_state)
             screens[SCR_STATS] = create_scr_stats();
             screens[SCR_MINING] = create_scr_mining();
             screens[SCR_WIFI] = create_scr_wifi();
+
+            if (is_large_display()) {
+                for (int i = 0; i < MAX_SCREENS; i++) {
+                    lv_obj_t * scr = screens[i];
+                    lv_obj_set_style_bg_color(scr, lv_color_black(), LV_PART_MAIN);
+                    lv_obj_set_style_bg_opa(scr, LV_OPA_COVER, LV_PART_MAIN);
+                    lv_obj_set_style_bg_image_src(scr, NULL, LV_PART_MAIN);
+                    lv_obj_set_style_text_color(scr, lv_color_hex(HB_DISPLAY_BLUE), LV_PART_MAIN);
+                    lv_obj_set_style_border_width(scr, 0, LV_PART_MAIN);
+                    lv_obj_set_style_radius(scr, 0, LV_PART_MAIN);
+                    lv_obj_remove_flag(scr, LV_OBJ_FLAG_SCROLLABLE);
+                    if (i != SCR_HONEY_BADGER_LOGO && i != SCR_HONEY_BADGER_LOGO_ALT && i != SCR_STATS) {
+                        hb_constrain_status_children(scr);
+                    }
+                }
+            }
 
             scr_create_overlay();
 

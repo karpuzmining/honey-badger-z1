@@ -167,7 +167,6 @@ const DisplayDriver display_st7789_driver = {0};
 
 // The startup test creates real screen objects without rendering their artwork.
 const lv_img_dsc_t honey_badger_logo = {0};
-const lv_img_dsc_t honey_badger_background = {0};
 const lv_img_dsc_t identify_text = {0};
 const lv_font_t ui_font_DigitalNumbers16 = {0};
 const lv_font_t ui_font_DigitalNumbers28 = {0};
