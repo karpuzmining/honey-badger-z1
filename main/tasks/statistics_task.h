@@ -49,4 +49,6 @@ void withStatisticsData(StatisticsReaderCallback cb, void *user_ctx);
 
 void statistics_task(void * pvParameters);
 
+uint16_t z1_statistics_frequency(void);
+
 #endif // STATISTICS_TASK_H_

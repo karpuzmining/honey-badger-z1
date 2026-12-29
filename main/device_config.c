@@ -124,7 +124,10 @@ esp_err_t device_config_init(GlobalState * GLOBAL_STATE)
         GLOBAL_STATE->DEVICE_CONFIG.power_consumption_target = nvs_config_get_u16(NVS_CONFIG_POWER_CONSUMPTION_TARGET);
     }
     if (nvs_config_has_key(NVS_CONFIG_NOMINAL_VOLTAGE)) {
-        GLOBAL_STATE->DEVICE_CONFIG.family.nominal_voltage = nvs_config_get_u16(NVS_CONFIG_NOMINAL_VOLTAGE);
+        uint16_t nominal = nvs_config_get_u16(NVS_CONFIG_NOMINAL_VOLTAGE);
+        if (nominal > 0 || GLOBAL_STATE->DEVICE_CONFIG.family.id != Z1MINI) {
+            GLOBAL_STATE->DEVICE_CONFIG.family.nominal_voltage = nominal;
+        }
     }
 
     free(board_version);

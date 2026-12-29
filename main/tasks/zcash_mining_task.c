@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <pthread.h>
 
 #include "cJSON.h"
 #include "esp_heap_caps.h"
@@ -22,11 +23,14 @@
 #include "equihash_verify.h"
 #include "equihash_zcash.h"
 #include "global_state.h"
+#include "nvs_config.h"
+#include "utils.h"
 #include "pool.h"
 #include "stratum_api.h"
 #include "stratum_socket.h"
 #include "stratum_task.h"
 #include "zcash_stratum.h"
+#include "zcash_hashrate.h"
 
 static const char * TAG = "zcash_miner";
 
@@ -37,7 +41,6 @@ static const char * TAG = "zcash_miner";
 #define ZCASH_TMP451_POLL_US         5000000LL
 #define ZCASH_TMP451_STEP_GAP_US     60000LL
 #define ZCASH_PARSER_STATS_LOG_US    30000000LL
-#define ZCASH_HASHRATE_WINDOW_US     5000000LL
 #define ZCASH_RECONNECT_DELAY_MS     3000u
 
 typedef struct {
@@ -85,14 +88,46 @@ typedef struct {
     bool asic_was_initialized;
     bool first_job_sent;
 
-    int64_t hr_window_start_us;
-    uint32_t hr_window_solutions;
     uint32_t invalid_solutions;
 
     char * submit_buf;
     char * rx_buf;
     size_t rx_len;
 } zcash_session_t;
+
+static zcash_hashrate_t * s_hashrate;
+static pthread_mutex_t s_hashrate_lock = PTHREAD_MUTEX_INITIALIZER;
+
+void zcash_hashrate_refresh(GlobalState * gs)
+{
+    if (gs == NULL) return;
+    zcash_hashrate_values_t v = {0};
+    pthread_mutex_lock(&s_hashrate_lock);
+    zcash_hashrate_get(s_hashrate, esp_timer_get_time(), &v);
+    pthread_mutex_unlock(&s_hashrate_lock);
+
+    gs->SYSTEM_MODULE.hashrate_1m = (float)v.rate_1m;
+    gs->SYSTEM_MODULE.hashrate_10m = (float)v.rate_10m;
+    gs->SYSTEM_MODULE.hashrate_1h = (float)v.rate_1h;
+    gs->SYSTEM_MODULE.error_percentage = (float)v.error_percentage;
+    uint64_t best = (uint64_t)fmin(v.best_difficulty, 9007199254740991.0);
+    gs->SYSTEM_MODULE.best_session_nonce_diff = best;
+    if (best > gs->SYSTEM_MODULE.best_nonce_diff) {
+        gs->SYSTEM_MODULE.best_nonce_diff = best;
+        nvs_config_set_u64(NVS_CONFIG_BEST_DIFF, best);
+        suffixString(best, gs->SYSTEM_MODULE.best_diff_string, DIFF_STRING_SIZE, 0);
+    }
+    bool active = gs->ASIC_initalized && BM1746_work_enabled() &&
+                  gs->SYSTEM_MODULE.is_connected && !gs->SYSTEM_MODULE.mining_paused;
+    gs->SYSTEM_MODULE.current_hashrate = active ? (float)v.current : 0.0f;
+}
+
+void zcash_hashrate_get_values(zcash_hashrate_values_t * out)
+{
+    pthread_mutex_lock(&s_hashrate_lock);
+    zcash_hashrate_get(s_hashrate, esp_timer_get_time(), out);
+    pthread_mutex_unlock(&s_hashrate_lock);
+}
 
 static bool zcash_should_shutdown(void)
 {
@@ -172,6 +207,24 @@ static bool zcash_dispatch_current_job(zcash_session_t * s)
         return false;
     }
 
+    pthread_mutex_lock(&s_hashrate_lock);
+    zcash_hashrate_start(s_hashrate, esp_timer_get_time());
+    pthread_mutex_unlock(&s_hashrate_lock);
+
+    /* The serialized Zcash header stores nBits in little-endian order. */
+    const uint8_t * bits = slot->header140 + 104;
+    uint32_t mantissa = (uint32_t)bits[0] | ((uint32_t)bits[1] << 8) | ((uint32_t)bits[2] << 16);
+    if (mantissa > 0u) {
+        double network_target = ldexp((double)mantissa, 8 * ((int)bits[3] - 3));
+        double network_diff = ldexp(1.0, 243) / network_target;
+        if (isfinite(network_diff) && network_diff > 0.0 && network_diff < 1.8e19 &&
+            (uint64_t)network_diff != s->gs->network_nonce_diff) {
+            s->gs->network_nonce_diff = (uint64_t)network_diff;
+            suffixString((uint64_t)network_diff,
+                         s->gs->network_diff_string, DIFF_STRING_SIZE, 0);
+        }
+    }
+
     s->dispatch_pending = false;
     s->dispatch_count++;
     s->last_dispatch_us = esp_timer_get_time();
@@ -206,16 +259,22 @@ static void on_bm1746_solution(const bm1746_solution_t * sol, void * ctx)
 
     if (!equihash_zcash_verify_solution(header140, sol->solution)) {
         s->invalid_solutions++;
+        pthread_mutex_lock(&s_hashrate_lock);
+        zcash_hashrate_solution(s_hashrate, false, 0.0, esp_timer_get_time());
+        pthread_mutex_unlock(&s_hashrate_lock);
         ESP_LOGW(TAG, "Rejected invalid Equihash (200,9) solution from BM1746 (total=%lu)",
                  (unsigned long)s->invalid_solutions);
         return;
     }
 
-    s->hr_window_solutions++;
     ESP_LOGI(TAG, "BM1746 solution verified (Equihash 200,9, asic job id=%u)", (unsigned)sol->job_id);
 
     uint8_t hash_be[ZCASH_STRATUM_TARGET_LEN];
     equihash_zcash_block_hash_be(header140, sol->solution, hash_be);
+    double solution_difficulty = zcash_hashrate_target_difficulty(hash_be);
+    pthread_mutex_lock(&s_hashrate_lock);
+    zcash_hashrate_solution(s_hashrate, true, solution_difficulty, esp_timer_get_time());
+    pthread_mutex_unlock(&s_hashrate_lock);
     if (!zcash_stratum_hash_meets_target(hash_be, slot->target_be)) {
         return;
     }
@@ -242,6 +301,9 @@ static void on_bm1746_solution(const bm1746_solution_t * sol, void * ctx)
 
     if (zcash_send_line(s, s->submit_buf, len)) {
         s->last_submit_id = msg_id;
+        pthread_mutex_lock(&s_hashrate_lock);
+        zcash_hashrate_submit(s_hashrate, msg_id, zcash_hashrate_target_difficulty(slot->target_be));
+        pthread_mutex_unlock(&s_hashrate_lock);
         POOL_timing_record(s->gs, s->pool_idx, msg_id, (uint64_t)esp_timer_get_time());
         POOL_notify_submitted_share(s->gs, s->pool_idx);
         ESP_LOGI(TAG, "Submitted verified Zcash Equihash share (id=%lu, job=%s)",
@@ -268,6 +330,8 @@ static void handle_stratum_json_line(zcash_session_t * s, const char * line)
             if (cJSON_IsString(t0) && t0->valuestring != NULL) {
                 if (zcash_stratum_parse_target_hex(t0->valuestring, s->target_be)) {
                     s->has_target = true;
+                    double difficulty = zcash_hashrate_target_difficulty(s->target_be);
+                    POOL_set_difficulty(s->gs, s->pool_idx, difficulty);
                     ESP_LOGI(TAG, "Updated Zcash pool target");
                 } else {
                     ESP_LOGW(TAG, "Malformed mining.set_target parameter");
@@ -368,6 +432,11 @@ static void handle_stratum_json_line(zcash_session_t * s, const char * line)
         if (rt_ms >= 0.0f) {
             POOL_record_response_time(s->gs, s->pool_idx, rt_ms, 1u);
         }
+        pthread_mutex_lock(&s_hashrate_lock);
+        zcash_hashrate_response(s_hashrate, msg_id,
+                                cJSON_IsBool(result_item) && cJSON_IsTrue(result_item),
+                                esp_timer_get_time());
+        pthread_mutex_unlock(&s_hashrate_lock);
         if (cJSON_IsBool(result_item) && cJSON_IsTrue(result_item)) {
             POOL_notify_accepted_share(s->gs, s->pool_idx);
             ESP_LOGI(TAG, "Zcash share accepted (id=%lu)", (unsigned long)msg_id);
@@ -451,6 +520,9 @@ static void run_zcash_pool_session(zcash_session_t * s, uint16_t pool_idx)
     s->nonce2_len = 0u;
     s->rx_len = 0u;
     zcash_clear_job_ring(s);
+    pthread_mutex_lock(&s_hashrate_lock);
+    zcash_hashrate_clear_pending(s_hashrate);
+    pthread_mutex_unlock(&s_hashrate_lock);
 
     stratum_connection_info_t addr;
     bool ipv6_preferred = false;
@@ -512,8 +584,6 @@ static void run_zcash_pool_session(zcash_session_t * s, uint16_t pool_idx)
 
     s->last_dispatch_us = esp_timer_get_time();
     s->last_tmp451_us = s->last_dispatch_us;
-    s->hr_window_start_us = s->last_dispatch_us;
-    s->hr_window_solutions = 0u;
 
     BM1746_set_temperature_poller_active(true);
     while (gs->SYSTEM_MODULE.is_connected && !stratum_reconnect_requested()) {
@@ -599,17 +669,10 @@ static void run_zcash_pool_session(zcash_session_t * s, uint16_t pool_idx)
             s->last_parser_log_us = now_us;
         }
 
-        if ((now_us - s->hr_window_start_us) >= ZCASH_HASHRATE_WINDOW_US) {
-            float dt_s = (float)(now_us - s->hr_window_start_us) / 1000000.0f;
-            float inst_sol_s = (dt_s > 0.0f) ? ((float)s->hr_window_solutions / dt_s) : 0.0f;
-            if (gs->SYSTEM_MODULE.current_hashrate <= 0.0f) {
-                gs->SYSTEM_MODULE.current_hashrate = inst_sol_s;
-            } else {
-                gs->SYSTEM_MODULE.current_hashrate =
-                    gs->SYSTEM_MODULE.current_hashrate * 0.7f + inst_sol_s * 0.3f;
-            }
-            s->hr_window_solutions = 0u;
-            s->hr_window_start_us = now_us;
+        static int64_t last_hashrate_refresh_us;
+        if (now_us - last_hashrate_refresh_us >= 1000000LL) {
+            last_hashrate_refresh_us = now_us;
+            zcash_hashrate_refresh(gs);
         }
     }
 
@@ -642,6 +705,17 @@ void zcash_mining_task(void * pvParameters)
     }
 
     s->gs = gs;
+    zcash_hashrate_t * history = (zcash_hashrate_t *)heap_caps_calloc(1, sizeof(*history), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (history == NULL) {
+        ESP_LOGE(TAG, "Out of memory allocating Zcash hashrate history");
+        free(s);
+        vTaskDelete(NULL);
+        return;
+    }
+    pthread_mutex_lock(&s_hashrate_lock);
+    s_hashrate = history;
+    pthread_mutex_unlock(&s_hashrate_lock);
+
     s->submit_buf = (char *)heap_caps_malloc(ZCASH_SUBMIT_BUF_SIZE, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     s->rx_buf = (char *)heap_caps_malloc(ZCASH_RX_LINE_BUF_SIZE, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (s->submit_buf == NULL) {

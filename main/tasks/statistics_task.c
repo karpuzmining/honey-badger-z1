@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <pthread.h>
 #include <string.h>
+#include <math.h>
 #include "esp_log.h"
 #include "esp_timer.h"
 #include <esp_heap_caps.h>
@@ -13,6 +14,8 @@
 #include "system.h"
 #include "nvs_config.h"
 #include "connect.h"
+#include "zcash_mining_task.h"
+#include "bm1746.h"
 
 #define DEFAULT_POLL_RATE 1000
 
@@ -45,6 +48,15 @@ static uint16_t statisticsDataSize;
 static pthread_mutex_t statisticsDataLock = PTHREAD_MUTEX_INITIALIZER;
 
 static const uint16_t maxDataCount = MAX_STATISTICS_COUNT;
+
+uint16_t z1_statistics_frequency(void)
+{
+    if (strcmp(CONFIG_DEFAULT_BOARD_VERSION, "810") == 0 &&
+        !nvs_config_has_key(NVS_CONFIG_STATISTICS_FREQUENCY)) {
+        return 5;
+    }
+    return nvs_config_get_u16(NVS_CONFIG_STATISTICS_FREQUENCY);
+}
 
 void createStatisticsBuffer()
 {
@@ -205,9 +217,12 @@ void statistics_task(void * pvParameters)
     while (1) {
         /* The hashrate monitor task, which normally updates uptime, is not
          * started on the Z1 Mini, so keep uptimeSeconds current here. */
+        if (GLOBAL_STATE->DEVICE_CONFIG.family.id == Z1MINI) {
+            zcash_hashrate_refresh(GLOBAL_STATE);
+        }
         SYSTEM_noinit_update(&GLOBAL_STATE->SYSTEM_MODULE);
         const uint64_t currentTime = esp_timer_get_time() / 1000;
-        const uint16_t configStatsFrequency = nvs_config_get_u16(NVS_CONFIG_STATISTICS_FREQUENCY);
+        const uint16_t configStatsFrequency = z1_statistics_frequency();
 
         if (0 != configStatsFrequency) {
             // Record every second (DEFAULT_POLL_RATE is 1000ms)
@@ -221,9 +236,27 @@ void statistics_task(void * pvParameters)
                 snprintf(statsData.tokens[SRC_HASHRATE_10m], STATS_TOKEN_LEN, "%.2f", sys_module->hashrate_10m);
                 snprintf(statsData.tokens[SRC_HASHRATE_1h], STATS_TOKEN_LEN, "%.2f", sys_module->hashrate_1h);
                 snprintf(statsData.tokens[SRC_ERROR_PERCENTAGE], STATS_TOKEN_LEN, "%.2f", sys_module->error_percentage);
+                if (GLOBAL_STATE->DEVICE_CONFIG.family.id == Z1MINI && !sys_module->mining_paused &&
+                    !BM1746_work_enabled()) {
+                    const int cols[] = {SRC_HASHRATE, SRC_HASHRATE_1m, SRC_HASHRATE_10m, SRC_HASHRATE_1h,
+                                        SRC_ERROR_PERCENTAGE};
+                    for (unsigned i = 0; i < sizeof(cols) / sizeof(cols[0]); i++) {
+                        strcpy(statsData.tokens[cols[i]], "null");
+                    }
+                }
                 snprintf(statsData.tokens[SRC_ASIC_TEMP], STATS_TOKEN_LEN, "%.2f", power_management->chip_temp_avg);
                 snprintf(statsData.tokens[SRC_ASIC_TEMP2], STATS_TOKEN_LEN, "%.2f", power_management->chip_temp2_avg);
                 snprintf(statsData.tokens[SRC_VR_TEMP], STATS_TOKEN_LEN, "%.2f", power_management->vr_temp);
+                if (GLOBAL_STATE->DEVICE_CONFIG.family.id == Z1MINI) {
+                    const int sensors[] = {SRC_ASIC_TEMP, SRC_ASIC_TEMP2, SRC_VR_TEMP};
+                    const float values[] = {power_management->chip_temp_avg, power_management->chip_temp2_avg,
+                                            power_management->vr_temp};
+                    for (unsigned i = 0; i < 3; i++) {
+                        if (!isfinite(values[i]) || values[i] <= 0.0f) {
+                            strcpy(statsData.tokens[sensors[i]], "null");
+                        }
+                    }
+                }
                 snprintf(statsData.tokens[SRC_ASIC_VOLTAGE], STATS_TOKEN_LEN, "%d", (int)power_management->core_voltage);
                 snprintf(statsData.tokens[SRC_VOLTAGE], STATS_TOKEN_LEN, "%.2f", power_management->voltage);
                 snprintf(statsData.tokens[SRC_POWER], STATS_TOKEN_LEN, "%.2f", power_management->power);

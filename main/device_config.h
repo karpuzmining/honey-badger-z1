@@ -156,7 +156,7 @@ static const FamilyConfig FAMILY_GAMMA_TURBO = { .id = GAMMA_TURBO, .name = "Gam
 static const FamilyConfig FAMILY_NAJA_DUO    = { .id = NAJA_DUO,    .name = "NajaDuo",    .asic = ASIC_BM1373,   .asic_count = 2, .max_power =  60, .power_offset = 0,  .nominal_voltage = 12, .voltage_domains = 2, .swarm_color = "magenta",  .tps546_config = &TPS546_CONFIG_NAJA_DUO, };
 static const FamilyConfig FAMILY_GAMMA_HEX   = { .id = GAMMA_HEX,   .name = "GammaHex",   .asic = ASIC_BM1370_HEX, .asic_count = 6, .max_power = 180, .power_offset = 25, .nominal_voltage = 12, .voltage_domains = 2, .swarm_color = "cyan", .tps546_config = &TPS546_CONFIG_GAMMA_HEX, };
 /* max_power 260 W is the observed wall rating, not a measured ASIC rail limit. */
-static const FamilyConfig FAMILY_Z1MINI      = { .id = Z1MINI,      .name = "Z1MINI",     .asic = ASIC_BM1746,     .asic_count = 1, .max_power = 260, .power_offset = 0,  .nominal_voltage = 0,  .voltage_domains = 1, .swarm_color = "gold",     .tps546_config = NULL, };
+static const FamilyConfig FAMILY_Z1MINI      = { .id = Z1MINI,      .name = "Z1MINI",     .asic = ASIC_BM1746,     .asic_count = 1, .max_power = 260, .power_offset = 0,  .nominal_voltage = 12,  .voltage_domains = 1, .swarm_color = "gold",     .tps546_config = NULL, };
 
 static const FamilyConfig default_families[] = {
     FAMILY_MAX,

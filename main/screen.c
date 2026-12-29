@@ -483,7 +483,7 @@ static void update_stats_background_labels(SystemModule * module, PowerManagemen
     }
     int64_t elapsed = esp_timer_get_time() - module->start_time_us;
     hb_exact_values_t values = {
-        .hashrate = module->current_hashrate,
+        .hashrate = module->current_hashrate / 1000.0f,
         .temperature = temp,
         .power = power_management->power,
         .core_mv = power_management->core_voltage,
@@ -655,13 +655,21 @@ static void screen_update_cb(lv_timer_t * timer)
     }
 
     if (current_hashrate != module->current_hashrate) {
-        lv_label_set_text_fmt(stats_hashrate_label, "Gh/s: %.0f", module->current_hashrate);
+        if (GLOBAL_STATE->DEVICE_CONFIG.family.id == Z1MINI) {
+            lv_label_set_text_fmt(stats_hashrate_label, "kSol/s: %.2f", (double)module->current_hashrate / 1000.0);
+        } else {
+            lv_label_set_text_fmt(stats_hashrate_label, "Gh/s: %.0f", module->current_hashrate);
+        }
     }
 
     if (current_power != power_management->power || current_hashrate != module->current_hashrate) {
         if (power_management->power > 0 && module->current_hashrate > 0) {
             float efficiency = power_management->power / (module->current_hashrate / 1000.0);
-            lv_label_set_text_fmt(stats_efficiency_label, "J/Th: %.2f", efficiency);
+            if (GLOBAL_STATE->DEVICE_CONFIG.family.id == Z1MINI) {
+                lv_label_set_text_fmt(stats_efficiency_label, "J/kSol: %.2f", (double)efficiency);
+            } else {
+                lv_label_set_text_fmt(stats_efficiency_label, "J/Th: %.2f", efficiency);
+            }
         }
         current_power = power_management->power;
     }

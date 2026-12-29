@@ -17,6 +17,8 @@
 #include "connect.h"
 #include "hashrate_monitor_task.h"
 #include "statistics_task.h"
+#include "zcash_mining_task.h"
+#include "bm1746.h"
 #include "asic.h"
 #include "asic_common.h"
 #include "yyjson_utils.h"
@@ -71,8 +73,16 @@ static void system_api_add_telemetry(yyjson_mut_doc *doc, yyjson_mut_val *root, 
     yyjson_mut_obj_add_uint(doc, root, "sharesAccepted", session ? session->shares_accepted : 0);
     yyjson_mut_obj_add_uint(doc, root, "sharesRejected", session ? session->shares_rejected : 0);
     yyjson_mut_obj_add_uint(doc, root, "sharesPending", session ? session->shares_pending : 0);
-    yyjson_mut_obj_add_uint(doc, root, "bestDiff", g->SYSTEM_MODULE.best_nonce_diff);
-    yyjson_mut_obj_add_uint(doc, root, "bestSessionDiff", g->SYSTEM_MODULE.best_session_nonce_diff);
+    if (g->DEVICE_CONFIG.family.id == Z1MINI) {
+        zcash_hashrate_values_t v;
+        zcash_hashrate_get_values(&v);
+        double all_time = fmax((double)g->SYSTEM_MODULE.best_nonce_diff, v.best_difficulty);
+        yyjson_mut_obj_add_double(doc, root, "bestDiff", all_time);
+        yyjson_mut_obj_add_double(doc, root, "bestSessionDiff", v.best_difficulty);
+    } else {
+        yyjson_mut_obj_add_uint(doc, root, "bestDiff", g->SYSTEM_MODULE.best_nonce_diff);
+        yyjson_mut_obj_add_uint(doc, root, "bestSessionDiff", g->SYSTEM_MODULE.best_session_nonce_diff);
+    }
     yyjson_mut_obj_add_double(doc, root, "poolDifficulty", session ? session->pool_difficulty : 0.0);
     yyjson_mut_obj_add_uint(doc, root, "asicDifficulty", (uint32_t)(1U << g->SYSTEM_MODULE.current_difficulty_power));
     yyjson_mut_obj_add_float(doc, root, "responseTime", session ? session->response_time : 0.0f);
@@ -102,8 +112,20 @@ static void system_api_add_telemetry(yyjson_mut_doc *doc, yyjson_mut_val *root, 
     yyjson_mut_obj_add_uint(doc, root, "maxAllocHeap", heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
     yyjson_mut_obj_add_uint(doc, root, "uptimeSeconds", g->SYSTEM_MODULE.uptime_seconds);
     yyjson_mut_obj_add_uint(doc, root, "totalUptimeSeconds", SYSTEM_noinit_get_total_uptime_seconds());
-    yyjson_mut_obj_add_double(doc, root, "totalHashes", SYSTEM_noinit_get_total_hashes());
-    yyjson_mut_obj_add_double(doc, root, "totalLog2Work", SYSTEM_noinit_get_total_log2_work());
+    if (g->DEVICE_CONFIG.family.id == Z1MINI) {
+        zcash_hashrate_values_t v;
+        zcash_hashrate_get_values(&v);
+        /* Estimated solutions from accepted shares since boot. */
+        yyjson_mut_obj_add_double(doc, root, "totalHashes", v.total_solutions);
+        yyjson_mut_obj_add_double(doc, root, "totalLog2Work",
+                                  v.total_solutions > 0.0 ? log2(v.total_solutions) : 0.0);
+        yyjson_mut_obj_add_str(doc, root, "hashRateUnit", "Sol/s");
+        yyjson_mut_obj_add_bool(doc, root, "z1Ramping",
+                                !g->SYSTEM_MODULE.mining_paused && !BM1746_work_enabled());
+    } else {
+        yyjson_mut_obj_add_double(doc, root, "totalHashes", SYSTEM_noinit_get_total_hashes());
+        yyjson_mut_obj_add_double(doc, root, "totalLog2Work", SYSTEM_noinit_get_total_log2_work());
+    }
     yyjson_mut_obj_add_float(doc, root, "cpuUsage", g->SYSTEM_MODULE.cpu_usage);
     yyjson_mut_obj_add_bool(doc, root, "miningPaused", g->SYSTEM_MODULE.mining_paused);
     yyjson_mut_obj_add_int(doc, root, "overheat_mode", g->SYSTEM_MODULE.overheat_mode ? 1 : 0);
@@ -272,7 +294,7 @@ static void system_api_add_config(yyjson_mut_doc *doc, yyjson_mut_val *root, Glo
     yyjson_mut_obj_add_uint(doc, root, "temptarget", nvs_config_get_u16(NVS_CONFIG_TEMP_TARGET));
     yyjson_mut_obj_add_uint(doc, root, "coreVoltage", nvs_config_get_u16(NVS_CONFIG_ASIC_VOLTAGE));
     yyjson_mut_obj_add_float(doc, root, "frequency", nvs_config_get_float(NVS_CONFIG_ASIC_FREQUENCY));
-    yyjson_mut_obj_add_uint(doc, root, "statsFrequency", nvs_config_get_u16(NVS_CONFIG_STATISTICS_FREQUENCY));
+    yyjson_mut_obj_add_uint(doc, root, "statsFrequency", z1_statistics_frequency());
     yyjson_mut_obj_add_uint(doc, root, "statsLimit", MAX_STATISTICS_COUNT);
 
     char *pass = nvs_config_get_string(NVS_CONFIG_AXEOS_PASSWORD);

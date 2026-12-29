@@ -13,6 +13,11 @@
  * solution with Equihash (200,9) + double-SHA256 target check before
  * submitting shares to the pool.
  */
+#include "global_state.h"
+#include "zcash_hashrate.h"
+
 void zcash_mining_task(void * pvParameters);
+void zcash_hashrate_refresh(GlobalState * gs);
+void zcash_hashrate_get_values(zcash_hashrate_values_t * out);
 
 #endif /* ZCASH_MINING_TASK_H_ */
