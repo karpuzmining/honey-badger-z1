@@ -723,15 +723,7 @@ z1_stock_import_result_t z1_stock_import_run(const z1_stock_nvs_ops_t *ops,
 
     free(cfg);
 
-    /* Force safe first-boot voltage (780 mV) and frequency (800 MHz),
-     * overriding stock json_cfg values and stale legacy NVS keys. */
-    char freq_buf[16];
-    snprintf(freq_buf, sizeof(freq_buf), "%u", (unsigned)Z1_STOCK_IMPORT_SAFE_FREQ_MHZ);
-    if (!ops->set_u16(ctx, "asicvoltage", Z1_STOCK_IMPORT_SAFE_VOLTAGE_MV) ||
-        !ops->set_str(ctx, "asicfrequency_f", freq_buf) ||
-        !ops->set_u16(ctx, "asicfrequency", Z1_STOCK_IMPORT_SAFE_FREQ_MHZ)) {
-        return Z1_STOCK_IMPORT_IO_ERROR;
-    }
+    /* Preserve saved voltage and frequency. Missing values use NVS defaults. */
 
     /* The corrected rotation mapping was used, so the one-time rotation fix
      * must not touch this freshly imported value. */
@@ -778,25 +770,17 @@ bool z1_stock_rotation_fix_run(const z1_stock_nvs_ops_t *ops, void *ctx)
     return ops->commit(ctx);
 }
 
+/* Retired bench reset: mark it complete without changing user settings. */
 bool z1_bench_reset_run(const z1_stock_nvs_ops_t *ops, void *ctx)
 {
-    if (!ops || !ops->get_u8 || !ops->set_u8 || !ops->set_u16 || !ops->set_str || !ops->commit) {
+    if (!ops || !ops->get_u8 || !ops->set_u8 || !ops->commit) {
         return false;
     }
-
     uint8_t done = 0;
     if (ops->get_u8(ctx, Z1_BENCH_RESET_MARKER_KEY, &done) && done != 0) {
         return true;
     }
-
-    char freq_buf[16];
-    snprintf(freq_buf, sizeof(freq_buf), "%u", (unsigned)Z1_BENCH_RESET_FREQ_MHZ);
-    if (!ops->set_u16(ctx, "asicvoltage", Z1_BENCH_RESET_VOLTAGE_MV) ||
-        !ops->set_str(ctx, "asicfrequency_f", freq_buf) ||
-        !ops->set_u16(ctx, "asicfrequency", Z1_BENCH_RESET_FREQ_MHZ) ||
-        !ops->set_u16(ctx, "overheat_mode", 0u) ||
-        !ops->set_u16(ctx, "autofanspeed", 1u) ||
-        !ops->set_u8(ctx, Z1_BENCH_RESET_MARKER_KEY, 1u)) {
+    if (!ops->set_u8(ctx, Z1_BENCH_RESET_MARKER_KEY, 1u)) {
         return false;
     }
     return ops->commit(ctx);
@@ -811,12 +795,8 @@ bool z1_stock_defaults_run(const z1_stock_nvs_ops_t *ops, void *ctx)
     if (ops->get_u8(ctx, Z1_STOCK_DEFAULTS_MARKER_KEY, &done) && done != 0) {
         return true;
     }
-    char freq_buf[16];
-    snprintf(freq_buf, sizeof(freq_buf), "%u", (unsigned)Z1_STOCK_DEFAULT_FREQ_MHZ);
-    if (!ops->set_u16(ctx, "asicvoltage", Z1_STOCK_DEFAULT_VOLTAGE_MV) ||
-        !ops->set_str(ctx, "asicfrequency_f", freq_buf) ||
-        !ops->set_u16(ctx, "asicfrequency", Z1_STOCK_DEFAULT_FREQ_MHZ) ||
-        !ops->set_u16(ctx, "autofanspeed", 0u) ||
+    /* Never overwrite voltage or frequency here; fresh devices use defaults. */
+    if (!ops->set_u16(ctx, "autofanspeed", 0u) ||
         !ops->set_u16(ctx, "manualfanspeed", 100u) ||
         !ops->set_u16(ctx, "minfanspeed", 80u) ||
         !ops->set_u8(ctx, Z1_BENCH_RESET_MARKER_KEY, 1u) ||

@@ -214,6 +214,21 @@ size_t zcash_stratum_format_authorize(char * buf, size_t buf_len,
     return (size_t)n;
 }
 
+size_t zcash_stratum_format_suggest_difficulty(char * buf, size_t buf_len,
+                                               uint32_t msg_id, uint32_t difficulty)
+{
+    if (buf == NULL || buf_len == 0u || difficulty == 0u) {
+        return 0u;
+    }
+    int n = snprintf(buf, buf_len,
+                     "{\"id\":%u,\"method\":\"mining.suggest_difficulty\",\"params\":[%u]}\n",
+                     (unsigned)msg_id, (unsigned)difficulty);
+    if (n < 0 || (size_t)n >= buf_len) {
+        return 0u;
+    }
+    return (size_t)n;
+}
+
 size_t zcash_stratum_format_submit(char * buf, size_t buf_len,
                                    uint32_t msg_id,
                                    const char * worker,

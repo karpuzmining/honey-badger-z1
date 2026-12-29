@@ -1178,7 +1178,32 @@ static esp_err_t PATCH_update_settings(httpd_req_t * req)
     free(current_hostname);
 
     char *redirect_url = NULL;
-    if (!check_settings_and_update(root, &redirect_url, GLOBAL_STATE)) {
+    bool mining_settings = GLOBAL_STATE->DEVICE_CONFIG.family.id == Z1MINI &&
+        (cJSON_GetObjectItem(root, "coreVoltage") != NULL ||
+         cJSON_GetObjectItem(root, "frequency") != NULL);
+    uint16_t before_mv = mining_settings ? nvs_config_get_u16(NVS_CONFIG_ASIC_VOLTAGE) : 0;
+    float before_mhz = mining_settings ? nvs_config_get_float(NVS_CONFIG_ASIC_FREQUENCY) : 0.0f;
+    bool updated = check_settings_and_update(root, &redirect_url, GLOBAL_STATE);
+    if (mining_settings) {
+        char peer[INET6_ADDRSTRLEN] = "unknown";
+        struct sockaddr_storage addr;
+        socklen_t addr_len = sizeof(addr);
+        int fd = httpd_req_to_sockfd(req);
+        if (fd >= 0 && getpeername(fd, (struct sockaddr *)&addr, &addr_len) == 0) {
+            if (addr.ss_family == AF_INET) {
+                inet_ntop(AF_INET, &((struct sockaddr_in *)&addr)->sin_addr, peer, sizeof(peer));
+            } else if (addr.ss_family == AF_INET6) {
+                inet_ntop(AF_INET6, &((struct sockaddr_in6 *)&addr)->sin6_addr, peer, sizeof(peer));
+            }
+        }
+        ESP_LOGI(TAG, "PATCH /api/system from %s: %s; voltage %u -> %u mV, frequency %.0f -> %.0f MHz",
+                 peer, updated ? "accepted" : "rejected",
+                 (unsigned)before_mv,
+                 (unsigned)nvs_config_get_u16(NVS_CONFIG_ASIC_VOLTAGE),
+                 (double)before_mhz,
+                 (double)nvs_config_get_float(NVS_CONFIG_ASIC_FREQUENCY));
+    }
+    if (!updated) {
         cJSON_Delete(root);
         if (redirect_url) {
             free(redirect_url);

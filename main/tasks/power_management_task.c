@@ -361,6 +361,16 @@ void POWER_MANAGEMENT_task(void * pvParameters)
                              cooling_cycles, MIN_COOLING_CYCLES, power_management->vr_temp);
                 }
             }
+            if (z1_board) {
+                /* Safety abort: stay stopped and keep the user's saved settings. */
+                sys_module->asic_status = "Stopped after overheat";
+                sys_module->hardware_fault = true;
+                snprintf(sys_module->hardware_fault_msg, sizeof(sys_module->hardware_fault_msg),
+                         "Overheat; mining stopped. Restart to resume");
+                ESP_LOGE(TAG, "Z1 Mini remains stopped after overheat; saved voltage and frequency preserved");
+                vTaskDelay(POLL_RATE / portTICK_PERIOD_MS);
+                continue;
+            }
             ESP_LOGI(TAG, "Temperature normalized after %d cooling cycles. Reinitializing ASIC...", cooling_cycles);
             
             uint16_t reduced_voltage = last_known_asic_voltage > ASIC_REDUCTION ? last_known_asic_voltage - ASIC_REDUCTION : 1000;
@@ -409,11 +419,21 @@ void POWER_MANAGEMENT_task(void * pvParameters)
         if (GLOBAL_STATE->DEVICE_CONFIG.family.id == Z1MINI) {
             if (GLOBAL_STATE->ASIC_initalized && !BM1746_uart_is_reserved()) {
                 uint32_t ramp_now = (uint32_t)(esp_timer_get_time() / 1000);
-                uint16_t target_mv = z1_power_resolve_target_mv(core_voltage);
-                float requested_f = asic_frequency;
-                if (!(requested_f >= (float)BM1746_PLL_MIN_MHZ && requested_f <= (float)BM1746_PLL_MAX_MHZ)) {
-                    requested_f = (float)GLOBAL_STATE->DEVICE_CONFIG.family.asic.default_frequency_mhz;
+                if (core_voltage < Z1_POWER_MIN_MV || core_voltage > Z1_POWER_MAX_MV ||
+                    !(asic_frequency >= (float)BM1746_PLL_MIN_MHZ &&
+                      asic_frequency <= (float)BM1746_PLL_MAX_MHZ)) {
+                    ESP_LOGE(TAG, "Z1 Mini settings outside safety limits: %u mV / %.0f MHz; stopping",
+                             (unsigned)core_voltage, (double)asic_frequency);
+                    sys_module->asic_status = "Settings outside safety limits";
+                    sys_module->hardware_fault = true;
+                    snprintf(sys_module->hardware_fault_msg, sizeof(sys_module->hardware_fault_msg),
+                             "Voltage or frequency outside safety limits");
+                    mining_stop(GLOBAL_STATE);
+                    vTaskDelay(POLL_RATE / portTICK_PERIOD_MS);
+                    continue;
                 }
+                uint16_t target_mv = core_voltage;
+                float requested_f = asic_frequency;
                 uint16_t target_mhz = (uint16_t)(requested_f + 0.5f);
                 float asic_c = BM1746_get_cached_chip_temp();
                 uint32_t generation = BM1746_init_generation();

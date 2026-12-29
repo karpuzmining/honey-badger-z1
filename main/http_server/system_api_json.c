@@ -122,6 +122,31 @@ static void system_api_add_telemetry(yyjson_mut_doc *doc, yyjson_mut_val *root, 
         yyjson_mut_obj_add_str(doc, root, "hashRateUnit", "Sol/s");
         yyjson_mut_obj_add_bool(doc, root, "z1Ramping",
                                 !g->SYSTEM_MODULE.mining_paused && !BM1746_work_enabled());
+        bm1746_parser_stats_t parser;
+        serial_uart_stats_t uart;
+        zcash_pipeline_stats_t pipe;
+        BM1746_get_parser_stats(&parser, NULL);
+        BM1746_get_uart_stats(&uart);
+        zcash_get_pipeline_stats(&pipe);
+        yyjson_mut_val *rx = yyjson_mut_obj(doc);
+        if (rx != NULL) {
+            yyjson_mut_obj_add_uint(doc, rx, "overflows", (uint64_t)uart.fifo_overflows + uart.buffer_full);
+            yyjson_mut_obj_add_uint(doc, rx, "fifoOverflows", uart.fifo_overflows);
+            yyjson_mut_obj_add_uint(doc, rx, "bufferFull", uart.buffer_full);
+            yyjson_mut_obj_add_uint(doc, rx, "framingErrors", uart.frame_errors);
+            yyjson_mut_obj_add_uint(doc, rx, "parityErrors", uart.parity_errors);
+            yyjson_mut_obj_add_uint(doc, rx, "breaks", uart.breaks);
+            yyjson_mut_obj_add_uint(doc, rx, "readErrors", uart.read_errors);
+            yyjson_mut_obj_add_uint(doc, rx, "discardedBytes", parser.discarded_bytes);
+            yyjson_mut_obj_add_uint(doc, rx, "incompleteSolutions", parser.incomplete_sets);
+            yyjson_mut_obj_add_uint(doc, rx, "crcErrors", (uint64_t)parser.short_crc_err + parser.long_crc_err);
+            yyjson_mut_obj_add_uint(doc, rx, "tagMismatches", parser.tag_mismatches);
+            yyjson_mut_obj_add_uint(doc, rx, "solutionsAssembled", parser.solutions_assembled);
+            yyjson_mut_obj_add_uint(doc, rx, "queueDepth", pipe.queue_depth);
+            yyjson_mut_obj_add_uint(doc, rx, "queueCapacity", pipe.queue_capacity);
+            yyjson_mut_obj_add_uint(doc, rx, "queueDropped", pipe.queue_dropped);
+            yyjson_mut_obj_add_val(doc, root, "bm1746Rx", rx);
+        }
     } else {
         yyjson_mut_obj_add_double(doc, root, "totalHashes", SYSTEM_noinit_get_total_hashes());
         yyjson_mut_obj_add_double(doc, root, "totalLog2Work", SYSTEM_noinit_get_total_log2_work());

@@ -77,6 +77,11 @@ size_t zcash_stratum_format_authorize(char * buf, size_t buf_len,
                                       uint32_t msg_id,
                                       const char * worker,
                                       const char * password);
+/* BM1746 ticket mask 16 returns results with 16 leading zero bits, equivalent
+ * to Zcash share difficulty 8 (65,536 solutions / 8,192 per difficulty). */
+#define ZCASH_STRATUM_CHIP_DIFFICULTY 8u
+size_t zcash_stratum_format_suggest_difficulty(char * buf, size_t buf_len,
+                                               uint32_t msg_id, uint32_t difficulty);
 size_t zcash_stratum_format_submit(char * buf, size_t buf_len,
                                    uint32_t msg_id,
                                    const char * worker,

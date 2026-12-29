@@ -208,13 +208,13 @@ static void test_full_import_and_idempotency(void)
     assert(p2 && strstr(p2->str, "\"stratumPort\":3341") != NULL);
     assert(p2 && strstr(p2->str, "\"stratumPassword\":\"pw\\\"quote\"") != NULL);
 
-    /* Verify forced safe 780 mV / 800 MHz (ignoring stock 880/850 and legacy 900) */
+    /* Existing saved voltage and frequency are preserved. */
     mock_kv_t *vcore = find_kv(&nvs, "asicvoltage", false);
     mock_kv_t *freq_f = find_kv(&nvs, "asicfrequency_f", false);
     mock_kv_t *freq_legacy = find_kv(&nvs, "asicfrequency", false);
-    assert(vcore && vcore->u16 == 780);
-    assert(freq_f && strcmp(freq_f->str, "800") == 0);
-    assert(freq_legacy && freq_legacy->u16 == 800);
+    assert(vcore && vcore->u16 == 880);
+    assert(freq_f == NULL);
+    assert(freq_legacy && freq_legacy->u16 == 900);
 
     /* Verify other mapped settings */
     assert(find_kv(&nvs, "autofanspeed", false)->u16 == 1);
@@ -291,8 +291,8 @@ static void test_partial_json_without_wifi_preserves_existing_wifi(void)
     assert(imported == 1);
     assert(strcmp(find_kv(&nvs, "wifissid", false)->str, "ExistingNvsWifi") == 0);
     assert(strcmp(find_kv(&nvs, "wifipass", false)->str, "ExistingNvsPass") == 0);
-    assert(find_kv(&nvs, "asicvoltage", false)->u16 == 780);
-    assert(strcmp(find_kv(&nvs, "asicfrequency_f", false)->str, "800") == 0);
+    assert(find_kv(&nvs, "asicvoltage", false) == NULL);
+    assert(find_kv(&nvs, "asicfrequency_f", false) == NULL);
     assert(find_kv(&nvs, "pool_1", false) != NULL);
     assert(find_kv(&nvs, "pool_2", false) == NULL);
 }
@@ -367,9 +367,9 @@ static void test_stock_defaults_once(void)
     mock_set_str(&nvs, "wifissid", "KeepMe");
 
     assert(z1_stock_defaults_run(&mock_ops, &nvs));
-    assert(find_kv(&nvs, "asicvoltage", false)->u16 == 880);
-    assert(strcmp(find_kv(&nvs, "asicfrequency_f", false)->str, "850") == 0);
-    assert(find_kv(&nvs, "asicfrequency", false)->u16 == 850);
+    assert(find_kv(&nvs, "asicvoltage", false)->u16 == 700);
+    assert(strcmp(find_kv(&nvs, "asicfrequency_f", false)->str, "700") == 0);
+    assert(find_kv(&nvs, "asicfrequency", false) == NULL);
     assert(find_kv(&nvs, "autofanspeed", false)->type == KV_U16);
     assert(find_kv(&nvs, "autofanspeed", false)->u16 == 0);
     assert(find_kv(&nvs, "manualfanspeed", false)->u16 == 100);
@@ -382,8 +382,31 @@ static void test_stock_defaults_once(void)
     assert(find_kv(&nvs, "asicvoltage", false)->u16 == 820);
 }
 
+static void test_pending_migrations_preserve_user_settings(void)
+{
+    mock_nvs_t nvs;
+    memset(&nvs, 0, sizeof(nvs));
+    const char *json = "{\"asicvoltage\":880,\"asicfrequency\":850}";
+    seed_blob(&nvs, Z1_STOCK_IMPORT_JSON_KEY, json, strlen(json));
+    mock_set_u16(&nvs, "asicvoltage", 850);
+    mock_set_str(&nvs, "asicfrequency_f", "800");
+    mock_set_u16(&nvs, "asicfrequency", 800);
+
+    for (int boot = 0; boot < 2; boot++) {
+        size_t imported = 0;
+        z1_stock_import_result_t res = z1_stock_import_run(&mock_ops, &nvs, &imported);
+        assert(res == (boot == 0 ? Z1_STOCK_IMPORT_OK : Z1_STOCK_IMPORT_ALREADY_DONE));
+        assert(z1_bench_reset_run(&mock_ops, &nvs));
+        assert(z1_stock_defaults_run(&mock_ops, &nvs));
+        assert(find_kv(&nvs, "asicvoltage", false)->u16 == 850);
+        assert(strcmp(find_kv(&nvs, "asicfrequency_f", false)->str, "800") == 0);
+        assert(find_kv(&nvs, "asicfrequency", false)->u16 == 800);
+    }
+}
+
 int main(void)
 {
+    test_pending_migrations_preserve_user_settings();
     test_full_import_and_idempotency();
     test_absent_json_cfg_is_harmless();
     test_invalid_json_does_not_set_marker();

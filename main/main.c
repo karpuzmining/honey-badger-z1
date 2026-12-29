@@ -4,6 +4,8 @@
 #include "esp_log.h"
 #include "esp_psram.h"
 #include "esp_heap_caps.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/idf_additions.h"
 #include "cJSON.h"
 
 #include "asic_result_task.h"
@@ -242,7 +244,14 @@ void app_main(void)
     esp_err_t system_init_ret = SYSTEM_init_peripherals(&GLOBAL_STATE);
     
     if (system_init_ret == ESP_OK) {
-        if (xTaskCreate(POWER_MANAGEMENT_task, "power management", 8192, (void *) &GLOBAL_STATE, 10, NULL) != pdPASS) {
+        BaseType_t power_created;
+        if (GLOBAL_STATE.DEVICE_CONFIG.family.id == Z1MINI) {
+            power_created = xTaskCreatePinnedToCore(POWER_MANAGEMENT_task, "power management", 8192,
+                                                    (void *) &GLOBAL_STATE, 10, NULL, 1);
+        } else {
+            power_created = xTaskCreate(POWER_MANAGEMENT_task, "power management", 8192, (void *) &GLOBAL_STATE, 10, NULL);
+        }
+        if (power_created != pdPASS) {
             ESP_LOGE(TAG, "Error creating power management task");
         }
         if (!GLOBAL_STATE.SELF_TEST_MODULE.is_active) {
@@ -313,7 +322,7 @@ void app_main(void)
                 nvs_config_set_bool(NVS_CONFIG_OVERHEAT_MODE, false);
                 GLOBAL_STATE.SYSTEM_MODULE.overheat_mode = false;
             }
-            if (xTaskCreateWithCaps(zcash_mining_task, "zcash_miner", 16384, (void *) &GLOBAL_STATE, 16, NULL, MALLOC_CAP_SPIRAM) != pdPASS) {
+            if (xTaskCreatePinnedToCoreWithCaps(zcash_mining_task, "zcash_miner", 16384, (void *) &GLOBAL_STATE, 16, NULL, 1, MALLOC_CAP_SPIRAM) != pdPASS) {
                 ESP_LOGE(TAG, "Error creating zcash miner task");
             }
             if (xTaskCreateWithCaps(statistics_task, "statistics", 8192, (void *) &GLOBAL_STATE, 3, NULL, MALLOC_CAP_SPIRAM) != pdPASS) {

@@ -3,6 +3,8 @@
 #include <stdlib.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "freertos/queue.h"
+#include "freertos/semphr.h"
 
 #include "driver/uart.h"
 
@@ -26,6 +28,46 @@
 #endif
 
 static const char *TAG = "serial";
+static QueueHandle_t s_uart_events = NULL;
+static SemaphoreHandle_t s_uart_events_mutex = NULL;
+static serial_uart_stats_t s_uart_stats;
+static portMUX_TYPE s_uart_stats_mux = portMUX_INITIALIZER_UNLOCKED;
+
+void SERIAL_get_uart_stats(serial_uart_stats_t * out)
+{
+    uart_event_t event;
+    if (s_uart_events_mutex != NULL &&
+        xSemaphoreTake(s_uart_events_mutex, portMAX_DELAY) == pdTRUE) {
+        for (unsigned i = 0; s_uart_events != NULL && i < 128u &&
+             xQueueReceive(s_uart_events, &event, 0) == pdTRUE; i++) {
+            portENTER_CRITICAL(&s_uart_stats_mux);
+            switch (event.type) {
+            case UART_FIFO_OVF:    s_uart_stats.fifo_overflows++; break;
+            case UART_BUFFER_FULL: s_uart_stats.buffer_full++; break;
+            case UART_FRAME_ERR:   s_uart_stats.frame_errors++; break;
+            case UART_PARITY_ERR:  s_uart_stats.parity_errors++; break;
+            case UART_BREAK:       s_uart_stats.breaks++; break;
+            default: break;
+            }
+            portEXIT_CRITICAL(&s_uart_stats_mux);
+        }
+        xSemaphoreGive(s_uart_events_mutex);
+    }
+    if (out != NULL) {
+        portENTER_CRITICAL(&s_uart_stats_mux);
+        *out = s_uart_stats;
+        portEXIT_CRITICAL(&s_uart_stats_mux);
+    }
+}
+
+size_t SERIAL_rx_available(void)
+{
+    size_t available = 0;
+    if (uart_is_driver_installed(UART_NUM_1)) {
+        (void)uart_get_buffered_data_len(UART_NUM_1, &available);
+    }
+    return available;
+}
 
 esp_err_t SERIAL_init(void)
 {
@@ -55,10 +97,25 @@ esp_err_t SERIAL_init(void)
         return ESP_OK;
     }
 
-    // Install UART driver (we don't need an event queue here)
-    // tx buffer 0 so the tx time doesn't overlap with the job wait time
-    //  by returning before the job is written
+    // Mining build records UART driver errors through an event queue.
+#ifdef CONFIG_HONEY_BADGER_Z1_ENABLE_MINING
+    QueueHandle_t events = NULL;
+    if (s_uart_events_mutex == NULL) {
+        s_uart_events_mutex = xSemaphoreCreateMutex();
+        if (s_uart_events_mutex == NULL) {
+            return ESP_ERR_NO_MEM;
+        }
+    }
+    esp_err_t err = uart_driver_install(UART_NUM_1, SERIAL_RX_BUF_SIZE, BUF_SIZE * 2, 128, &events, 0);
+    if (err == ESP_OK) {
+        portENTER_CRITICAL(&s_uart_stats_mux);
+        s_uart_events = events;
+        portEXIT_CRITICAL(&s_uart_stats_mux);
+    }
+    return err;
+#else
     return uart_driver_install(UART_NUM_1, SERIAL_RX_BUF_SIZE, BUF_SIZE * 2, 0, NULL, 0);
+#endif
 }
 
 bool SERIAL_is_initialized(void)
@@ -97,6 +154,11 @@ int SERIAL_send(uint8_t *data, int len, bool debug)
 int16_t SERIAL_rx(uint8_t *buf, uint16_t size, uint16_t timeout_ms)
 {
     int16_t bytes_read = uart_read_bytes(UART_NUM_1, buf, size, timeout_ms / portTICK_PERIOD_MS);
+    if (bytes_read < 0) {
+        portENTER_CRITICAL(&s_uart_stats_mux);
+        s_uart_stats.read_errors++;
+        portEXIT_CRITICAL(&s_uart_stats_mux);
+    }
 
     #if BM1397_SERIALRX_DEBUG || BM1366_SERIALRX_DEBUG || BM1368_SERIALRX_DEBUG || BM1370_SERIALRX_DEBUG || BM1373_SERIALRX_DEBUG
     size_t buff_len = 0;

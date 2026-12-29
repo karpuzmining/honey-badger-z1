@@ -10,6 +10,8 @@
 #include "esp_timer.h"
 #include "freertos/semphr.h"
 #include <stdio.h>
+#include "esp_heap_caps.h"
+#include "freertos/idf_additions.h"
 
 static const char * TAG = "bm1746";
 static const char * s_init_failure = NULL;
@@ -77,6 +79,15 @@ static int s_last_probe_rx_len = 0;
 static int s_last_probe_baud = 0;
 
 static SemaphoreHandle_t s_uart_mutex = NULL;
+/* Lock order when both are needed: s_uart_mutex, then s_rx_mutex. */
+static SemaphoreHandle_t s_rx_mutex = NULL;
+static SemaphoreHandle_t s_tmp_mutex = NULL;
+static SemaphoreHandle_t s_tmp_reply = NULL;
+static volatile bool s_rx_dedicated = false;
+static uint32_t s_rx_exclusive_waiters = 0;
+static uint32_t s_rx_cycles = 0;
+static bool s_rx_processing = false;
+static portMUX_TYPE s_rx_flags_mux = portMUX_INITIALIZER_UNLOCKED;
 static volatile bool s_work_enabled = false;
 static volatile uint32_t s_init_generation = 0;
 
@@ -96,10 +107,55 @@ uint32_t BM1746_init_generation(void)
 }
 static volatile bool s_uart_reserved = false;
 
+static void lock_take(SemaphoreHandle_t m)
+{
+    if (m != NULL) {
+        (void)xSemaphoreTake(m, portMAX_DELAY);
+    }
+}
+
+static void lock_give(SemaphoreHandle_t m)
+{
+    if (m != NULL) {
+        (void)xSemaphoreGive(m);
+    }
+}
+
 static void uart_mutex_ensure(void)
 {
+    if (s_rx_mutex == NULL) {
+        s_rx_mutex = xSemaphoreCreateMutex();
+    }
+    if (s_tmp_mutex == NULL) {
+        s_tmp_mutex = xSemaphoreCreateMutex();
+    }
+    if (s_tmp_reply == NULL) {
+        s_tmp_reply = xSemaphoreCreateBinary();
+    }
     if (s_uart_mutex == NULL) {
         s_uart_mutex = xSemaphoreCreateMutex();
+    }
+}
+
+static void rx_pause(void)
+{
+    portENTER_CRITICAL(&s_rx_flags_mux);
+    s_rx_exclusive_waiters++;
+    portEXIT_CRITICAL(&s_rx_flags_mux);
+    lock_take(s_rx_mutex);
+    portENTER_CRITICAL(&s_rx_flags_mux);
+    s_rx_exclusive_waiters--;
+    portEXIT_CRITICAL(&s_rx_flags_mux);
+    SERIAL_get_uart_stats(NULL);
+}
+
+static void parser_reset(void)
+{
+    if (s_parser_ready) {
+        bm1746_stream_parser_reset(&s_parser);
+    } else {
+        bm1746_stream_parser_init(&s_parser);
+        s_parser_ready = true;
     }
 }
 
@@ -107,21 +163,18 @@ void BM1746_uart_reserve(void)
 {
     uart_mutex_ensure();
     s_uart_reserved = true;
-    if (s_uart_mutex != NULL) {
-        (void)xSemaphoreTake(s_uart_mutex, portMAX_DELAY);
-    }
-    /* Drop anything the runtime poller left unread before probing. */
+    lock_take(s_uart_mutex);
+    rx_pause();
+    /* Drop anything the runtime receiver left unread before probing. */
     SERIAL_clear_buffer();
-    bm1746_stream_parser_init(&s_parser);
-    s_parser_ready = true;
+    parser_reset();
 }
 
 void BM1746_uart_release(void)
 {
     s_uart_reserved = false;
-    if (s_uart_mutex != NULL) {
-        (void)xSemaphoreGive(s_uart_mutex);
-    }
+    lock_give(s_rx_mutex);
+    lock_give(s_uart_mutex);
 }
 
 bool BM1746_uart_is_reserved(void)
@@ -268,8 +321,8 @@ uint8_t BM1746_init(GlobalState * GLOBAL_STATE)
     s_work_enabled = false;
     s_init_generation++;
     BM1746_tmp451_reset_cache();
-    ensure_parser_init();
-    bm1746_stream_parser_init(&s_parser);
+    uart_mutex_ensure();
+    parser_reset();
 
     if (SERIAL_init() != ESP_OK) {
         ESP_LOGE(TAG, "BM1746 UART init failed");
@@ -537,7 +590,7 @@ static void format_raw_short_frame(const uint8_t raw[BM1746_SHORT_RESP_LEN], cha
     }
 }
 
-static void on_runtime_short_resp(const bm1746_short_resp_t * resp, void * ctx)
+static void on_runtime_short_resp_inner(const bm1746_short_resp_t * resp, void * ctx)
 {
     (void)ctx;
     if (resp == NULL || resp->reg != BM1746_REG_I2C_CTRL) {
@@ -580,6 +633,17 @@ static void on_runtime_short_resp(const bm1746_short_resp_t * resp, void * ctx)
     }
 }
 
+static void on_runtime_short_resp(const bm1746_short_resp_t * resp, void * ctx)
+{
+    lock_take(s_tmp_mutex);
+    on_runtime_short_resp_inner(resp, ctx);
+    bool done = s_tmp451_sync_got || s_tmp451_sync_busy;
+    lock_give(s_tmp_mutex);
+    if (s_rx_dedicated && done && s_tmp_reply != NULL) {
+        (void)xSemaphoreGive(s_tmp_reply);
+    }
+}
+
 #ifdef CONFIG_HONEY_BADGER_Z1_ENABLE_MINING
 /* Solutions assembled before the mining loop has registered its callback are
  * held here and delivered on the next BM1746_poll_rx call. */
@@ -617,9 +681,143 @@ static void flush_pending_solutions(void)
     }
 }
 
+#define BM1746_RX_TASK_PRIORITY 18
+#define BM1746_MINING_CORE      1
+
+static bm1746_solution_cb_t s_dedicated_cb = NULL;
+static void * s_dedicated_ctx = NULL;
+
+static void dedicated_solution(const bm1746_solution_t * sol, void * ctx)
+{
+    (void)ctx;
+    if (s_dedicated_cb != NULL) {
+        s_dedicated_cb(sol, s_dedicated_ctx);
+    } else {
+        s_solutions_dropped_no_cb++;
+    }
+}
+
+static void bm1746_rx_task(void * arg)
+{
+    (void)arg;
+    static uint8_t rx_buf[512];
+    for (;;) {
+        bool pause_requested;
+        portENTER_CRITICAL(&s_rx_flags_mux);
+        pause_requested = s_rx_exclusive_waiters != 0u;
+        portEXIT_CRITICAL(&s_rx_flags_mux);
+        if (pause_requested || s_uart_reserved) {
+            vTaskDelay(1);
+            continue;
+        }
+        lock_take(s_rx_mutex);
+        if (s_uart_reserved || !SERIAL_is_initialized()) {
+            lock_give(s_rx_mutex);
+            vTaskDelay(pdMS_TO_TICKS(5));
+            continue;
+        }
+        SERIAL_get_uart_stats(NULL);
+        /* uart_read_bytes() waits for the requested length or the timeout.
+         * Wait for one byte, then take only the bytes already buffered. */
+        int received = SERIAL_rx(rx_buf, 1u, 2u);
+        if (received > 0) {
+            portENTER_CRITICAL(&s_rx_flags_mux);
+            s_rx_processing = true;
+            portEXIT_CRITICAL(&s_rx_flags_mux);
+            size_t available = SERIAL_rx_available();
+            if (available > sizeof(rx_buf) - 1u) {
+                available = sizeof(rx_buf) - 1u;
+            }
+            if (available > 0u) {
+                int more = SERIAL_rx(rx_buf + 1, (uint16_t)available, 0u);
+                if (more > 0) {
+                    received += more;
+                }
+            }
+            bm1746_stream_parser_feed(&s_parser, rx_buf, (size_t)received,
+                                      on_runtime_short_resp, dedicated_solution, NULL);
+        }
+        portENTER_CRITICAL(&s_rx_flags_mux);
+        s_rx_processing = false;
+        s_rx_cycles++;
+        portEXIT_CRITICAL(&s_rx_flags_mux);
+        lock_give(s_rx_mutex);
+        if (received < 0) {
+            vTaskDelay(1);
+        }
+    }
+}
+
+bool BM1746_rx_start(void)
+{
+    uart_mutex_ensure();
+    if (s_uart_mutex == NULL || s_rx_mutex == NULL || s_tmp_mutex == NULL || s_tmp_reply == NULL) {
+        return false;
+    }
+    lock_take(s_uart_mutex);
+    rx_pause();
+    bool ok = s_rx_dedicated;
+    if (!ok) {
+        ensure_parser_init();
+        s_runtime_solution_cb = NULL;
+        s_runtime_solution_ctx = NULL;
+        s_solutions_dropped_no_cb += s_pending_solution_count;
+        s_pending_solution_count = 0;
+        /* Factory prefers internal RAM for the receive task. */
+        if (xTaskCreatePinnedToCoreWithCaps(bm1746_rx_task, "bm1746_rx", 8192, NULL,
+                                            BM1746_RX_TASK_PRIORITY, NULL, BM1746_MINING_CORE,
+                                            MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) == pdPASS ||
+            xTaskCreatePinnedToCoreWithCaps(bm1746_rx_task, "bm1746_rx", 8192, NULL,
+                                            BM1746_RX_TASK_PRIORITY, NULL, BM1746_MINING_CORE,
+                                            MALLOC_CAP_SPIRAM) == pdPASS) {
+            s_rx_dedicated = true;
+            ok = true;
+        }
+    }
+    lock_give(s_rx_mutex);
+    lock_give(s_uart_mutex);
+    return ok;
+}
+
+void BM1746_rx_bind(bm1746_solution_cb_t on_solution, void * ctx)
+{
+    uart_mutex_ensure();
+    lock_take(s_rx_mutex);
+    s_dedicated_cb = on_solution;
+    s_dedicated_ctx = ctx;
+    lock_give(s_rx_mutex);
+}
+
+static uint32_t rx_cycles(void)
+{
+    portENTER_CRITICAL(&s_rx_flags_mux);
+    uint32_t c = s_rx_cycles;
+    portEXIT_CRITICAL(&s_rx_flags_mux);
+    return c;
+}
+
 /* Read and parse whatever is already buffered. Solutions are forwarded. */
 static void tmp451_drain_rx(void)
 {
+    if (s_rx_dedicated) {
+        /* Let the receive task finish processing bytes that arrived before
+         * this transaction. Replies outside the wait window are discarded. */
+        lock_take(s_tmp_mutex);
+        s_tmp451_sync_waiting = false;
+        lock_give(s_tmp_mutex);
+        /* The receiver may hold a chunk that it has read but not yet parsed. */
+        portENTER_CRITICAL(&s_rx_flags_mux);
+        bool pending = s_rx_processing;
+        portEXIT_CRITICAL(&s_rx_flags_mux);
+        if (pending || SERIAL_rx_available() > 0u) {
+            uint32_t start = rx_cycles();
+            int64_t deadline = esp_timer_get_time() + 10000LL;
+            while ((uint32_t)(rx_cycles() - start) < 2u && esp_timer_get_time() < deadline) {
+                vTaskDelay(1);
+            }
+        }
+        return;
+    }
     uint8_t rx_buf[256];
     for (int i = 0; i < 8; i++) {
         int received = SERIAL_rx(rx_buf, (uint16_t)sizeof(rx_buf), 0u);
@@ -652,6 +850,24 @@ static void tmp451_settle_with_rx(uint16_t settle_ms)
 /* Wait for the reply to the outstanding register 0x20 read. */
 static bool tmp451_wait_reply(uint16_t timeout_ms)
 {
+    if (s_rx_dedicated) {
+        int64_t end = esp_timer_get_time() + (int64_t)timeout_ms * 1000;
+        for (;;) {
+            lock_take(s_tmp_mutex);
+            bool got = s_tmp451_sync_got;
+            bool busy = s_tmp451_sync_busy;
+            lock_give(s_tmp_mutex);
+            if (got || busy) {
+                return got;
+            }
+            int64_t left = end - esp_timer_get_time();
+            if (left <= 0) {
+                return false;
+            }
+            uint32_t ms = (uint32_t)(left / 1000) + 1u;
+            (void)xSemaphoreTake(s_tmp_reply, pdMS_TO_TICKS(ms));
+        }
+    }
     uint8_t rx_buf[256];
     int64_t deadline = esp_timer_get_time() + (int64_t)timeout_ms * 1000;
     while (!s_tmp451_sync_got && !s_tmp451_sync_busy) {
@@ -676,7 +892,7 @@ static bool tmp451_wait_reply(uint16_t timeout_ms)
 
 size_t BM1746_poll_rx(bm1746_solution_cb_t on_solution, void * ctx, uint16_t timeout_ms)
 {
-    if (s_uart_reserved) {
+    if (s_uart_reserved || s_rx_dedicated) {
         return 0;
     }
     uart_mutex_ensure();
@@ -721,11 +937,15 @@ bool BM1746_request_tmp451_read(uint8_t tmp_reg)
     if (s_uart_mutex != NULL && xSemaphoreTake(s_uart_mutex, pdMS_TO_TICKS(100)) != pdTRUE) {
         return false;
     }
-    ensure_parser_init();
+    lock_take(s_tmp_mutex);
     s_tmp451_read_count++;
     s_tmp451_sync_active = true;
     s_tmp451_sync_waiting = false;
     s_tmp451_sync_reg = tmp_reg;
+    lock_give(s_tmp_mutex);
+    if (!s_rx_dedicated) {
+        ensure_parser_init();
+    }
 
     /* Drop replies left over from earlier transactions, keeping solutions. */
     tmp451_drain_rx();
@@ -736,19 +956,28 @@ bool BM1746_request_tmp451_read(uint8_t tmp_reg)
         tmp451_settle_with_rx(BM1746_TMP451_SETTLE_MS);
         for (uint32_t attempt = 0; attempt < BM1746_TMP451_READ_ATTEMPTS && !ok; attempt++) {
             /* Stock clears the reply flag after the settle delay, before the read. */
+            lock_take(s_tmp_mutex);
             s_tmp451_sync_waiting = false;
+            lock_give(s_tmp_mutex);
             tmp451_drain_rx();
+            lock_take(s_tmp_mutex);
             s_tmp451_sync_got = false;
             s_tmp451_sync_busy = false;
             s_tmp451_sync_waiting = true;
+            lock_give(s_tmp_mutex);
             if (!bm1746_tx_read_reg(false, 0x00u, BM1746_REG_I2C_CTRL)) {
+                lock_take(s_tmp_mutex);
                 s_tmp451_sync_waiting = false;
+                lock_give(s_tmp_mutex);
                 break;
             }
             ok = tmp451_wait_reply(BM1746_TMP451_REPLY_WAIT_MS);
+            lock_take(s_tmp_mutex);
             s_tmp451_sync_waiting = false;
+            bool busy = s_tmp451_sync_busy;
+            lock_give(s_tmp_mutex);
             if (!ok) {
-                if (s_tmp451_sync_busy) {
+                if (busy) {
                     tmp451_settle_with_rx(BM1746_TMP451_BUSY_RETRY_MS);
                 } else {
                     ESP_LOGI(TAG, "TMP451 read of reg 0x%02X attempt %lu got no matching reply",
@@ -761,7 +990,10 @@ bool BM1746_request_tmp451_read(uint8_t tmp_reg)
                      tmp_reg, (unsigned)BM1746_TMP451_READ_ATTEMPTS);
         }
     }
+    lock_take(s_tmp_mutex);
     s_tmp451_sync_active = false;
+    s_tmp451_sync_waiting = false;
+    lock_give(s_tmp_mutex);
     if (s_uart_mutex != NULL) {
         (void)xSemaphoreGive(s_uart_mutex);
     }
@@ -844,6 +1076,9 @@ void BM1746_tmp451_reset_cache(void)
 
 void BM1746_get_parser_stats(bm1746_parser_stats_t * out, uint32_t * dropped_no_cb)
 {
+    bool locked = s_rx_mutex != NULL &&
+                  xTaskGetCurrentTaskHandle() != xSemaphoreGetMutexHolder(s_rx_mutex) &&
+                  xSemaphoreTake(s_rx_mutex, pdMS_TO_TICKS(20)) == pdTRUE;
     if (out != NULL) {
         *out = s_parser.stats;
     }
@@ -856,6 +1091,14 @@ void BM1746_get_parser_stats(bm1746_parser_stats_t * out, uint32_t * dropped_no_
         *dropped_no_cb = 0;
     }
 #endif
+    if (locked) {
+        lock_give(s_rx_mutex);
+    }
+}
+
+void BM1746_get_uart_stats(serial_uart_stats_t * out)
+{
+    SERIAL_get_uart_stats(out);
 }
 
 void BM1746_send_work(GlobalState * GLOBAL_STATE, const asic_job_t * next_job)
@@ -893,7 +1136,9 @@ float BM1746_send_hash_frequency(float frequency)
         xSemaphoreTake(s_uart_mutex, pdMS_TO_TICKS(300)) != pdTRUE) {
         return -1.0f; /* UART busy; retry on a later cycle. */
     }
+    rx_pause();
     bool ok = !s_uart_reserved && bm1746_program_pll(mhz);
+    lock_give(s_rx_mutex);
     xSemaphoreGive(s_uart_mutex);
     return ok ? (float)mhz : 0.0f;
 #endif
@@ -914,3 +1159,15 @@ void BM1746_set_difficulty(uint8_t difficulty_power)
 {
     (void)difficulty_power;
 }
+
+#ifndef CONFIG_HONEY_BADGER_Z1_ENABLE_MINING
+bool BM1746_rx_start(void)
+{
+    return false;
+}
+void BM1746_rx_bind(bm1746_solution_cb_t on_solution, void * ctx)
+{
+    (void)on_solution;
+    (void)ctx;
+}
+#endif

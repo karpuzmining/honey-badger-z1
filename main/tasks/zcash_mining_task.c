@@ -16,6 +16,8 @@
 #include "esp_transport_ssl.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "freertos/queue.h"
+#include "freertos/idf_additions.h"
 
 #include "bm1746.h"
 #include "bm1746_protocol.h"
@@ -65,7 +67,9 @@ typedef struct {
     uint32_t next_msg_id;
     uint32_t subscribe_id;
     uint32_t authorize_id;
+    uint32_t suggest_id;
     uint32_t last_submit_id;
+    uint32_t clean_generation;
 
     uint8_t nonce1[ZCASH_STRATUM_BM1746_MAX_NONCE1];
     size_t nonce1_len;
@@ -101,6 +105,28 @@ typedef struct {
 
 static zcash_hashrate_t * s_hashrate;
 static pthread_mutex_t s_hashrate_lock = PTHREAD_MUTEX_INITIALIZER;
+
+#define ZCASH_SOLUTION_QUEUE_LEN 16u
+#define ZCASH_SHARE_TASK_PRIORITY 14
+
+typedef struct {
+    bm1746_solution_t sol;
+    zcash_dispatched_job_t job;
+    uint32_t session_generation;
+    uint32_t clean_generation;
+} zcash_queued_solution_t;
+
+static pthread_mutex_t s_pipeline_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_mutex_t s_worker_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_mutex_t s_submission_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_mutex_t s_tls_lock = PTHREAD_MUTEX_INITIALIZER;
+static QueueHandle_t s_solution_queue = NULL;
+static zcash_queued_solution_t * s_rx_item = NULL;
+static zcash_queued_solution_t * s_worker_item = NULL;
+static zcash_session_t * s_pipeline_session = NULL;
+static bool s_pipeline_active = false;
+static uint32_t s_pipeline_generation = 0;
+static uint32_t s_queue_dropped = 0;
 
 void zcash_hashrate_refresh(GlobalState * gs)
 {
@@ -138,11 +164,19 @@ static bool zcash_should_shutdown(void)
     return stratum_reconnect_requested();
 }
 
+static bool session_uses_tls(const zcash_session_t * s)
+{
+    return s->gs->SYSTEM_MODULE.pools[s->pool_idx].tls != 0;
+}
+
 static void zcash_clear_job_ring(zcash_session_t * s)
 {
+    pthread_mutex_lock(&s_pipeline_lock);
     for (size_t i = 0; i < ZCASH_JOB_RING_SIZE; i++) {
         s->job_ring[i].valid = false;
     }
+    s->clean_generation++;
+    pthread_mutex_unlock(&s_pipeline_lock);
 }
 
 static bool zcash_send_line(zcash_session_t * s, const char * line, size_t len)
@@ -150,7 +184,11 @@ static bool zcash_send_line(zcash_session_t * s, const char * line, size_t len)
     if (s->transport == NULL || line == NULL || len == 0u) {
         return false;
     }
-    return stratum_socket_send_all(s->transport, line, (int)len) == (int)len;
+    bool tls = session_uses_tls(s);
+    if (tls) pthread_mutex_lock(&s_tls_lock);
+    bool sent = stratum_socket_send_all(s->transport, line, (int)len) == (int)len;
+    if (tls) pthread_mutex_unlock(&s_tls_lock);
+    return sent;
 }
 
 static bool zcash_dispatch_current_job(zcash_session_t * s)
@@ -191,20 +229,24 @@ static bool zcash_dispatch_current_job(zcash_session_t * s)
     s->next_asic_job_id = (uint8_t)((s->next_asic_job_id + 1u) & 0x7Fu);
 
     zcash_dispatched_job_t * slot = &s->job_ring[asic_job_id % ZCASH_JOB_RING_SIZE];
+    uint8_t header[ZCASH_POW_HEADER_LEN];
     if (!zcash_stratum_build_header(&s->current_job,
                                     s->nonce1, s->nonce1_len,
                                     nonce2, s->nonce2_len,
-                                    slot->header140)) {
+                                    header)) {
         ESP_LOGW(TAG, "Failed to build 140-byte Zcash PoW header");
         return false;
     }
 
+    pthread_mutex_lock(&s_pipeline_lock);
+    memcpy(slot->header140, header, sizeof(header));
     slot->valid = true;
     slot->asic_job_id = asic_job_id;
     slot->job = s->current_job;
     memcpy(slot->target_be, s->target_be, ZCASH_STRATUM_TARGET_LEN);
     slot->nonce1_len = (uint8_t)s->nonce1_len;
     slot->nonce2_len = (uint8_t)s->nonce2_len;
+    pthread_mutex_unlock(&s_pipeline_lock);
 
     if (!BM1746_send_zcash_header(asic_job_id, slot->header140)) {
         s->dispatch_pending = true;
@@ -248,18 +290,49 @@ static bool zcash_dispatch_current_job(zcash_session_t * s)
     return true;
 }
 
-static void on_bm1746_solution(const bm1746_solution_t * sol, void * ctx)
+static bool queued_solution_stale(zcash_session_t * s, const zcash_queued_solution_t * item)
+{
+    pthread_mutex_lock(&s_pipeline_lock);
+    bool stale = !s_pipeline_active || item->session_generation != s_pipeline_generation ||
+                 item->clean_generation != s->clean_generation;
+    pthread_mutex_unlock(&s_pipeline_lock);
+    return stale;
+}
+
+/* Runs in the UART receive task: snapshot the job and enqueue only. */
+static void enqueue_bm1746_solution(const bm1746_solution_t * sol, void * ctx)
 {
     zcash_session_t * s = (zcash_session_t *)ctx;
-    if (s == NULL || sol == NULL) {
-        return;
-    }
+    if (s == NULL || sol == NULL) return;
 
+    pthread_mutex_lock(&s_pipeline_lock);
+    if (s_pipeline_active && s_pipeline_session == s) {
+        const zcash_dispatched_job_t * slot = &s->job_ring[sol->job_id % ZCASH_JOB_RING_SIZE];
+        if (!slot->valid || slot->asic_job_id != sol->job_id) {
+            __atomic_add_fetch(&s->unknown_job_solutions, 1u, __ATOMIC_RELAXED);
+        } else {
+            s_rx_item->sol = *sol;
+            s_rx_item->job = *slot;
+            s_rx_item->session_generation = s_pipeline_generation;
+            s_rx_item->clean_generation = s->clean_generation;
+            if (xQueueSend(s_solution_queue, s_rx_item, 0) != pdTRUE) {
+                __atomic_add_fetch(&s_queue_dropped, 1u, __ATOMIC_RELAXED);
+            }
+        }
+    } else {
+        __atomic_add_fetch(&s_queue_dropped, 1u, __ATOMIC_RELAXED);
+    }
+    pthread_mutex_unlock(&s_pipeline_lock);
+}
+
+static void process_bm1746_solution(zcash_session_t * s, const zcash_queued_solution_t * item)
+{
+    const bm1746_solution_t * sol = &item->sol;
     ESP_LOGI(TAG, "BM1746 solution received (asic job id=%u)", (unsigned)sol->job_id);
 
-    zcash_dispatched_job_t * slot = &s->job_ring[sol->job_id % ZCASH_JOB_RING_SIZE];
-    if (!slot->valid || slot->asic_job_id != sol->job_id) {
-        s->unknown_job_solutions++;
+    const zcash_dispatched_job_t * slot = &item->job;
+    if (queued_solution_stale(s, item)) {
+        __atomic_add_fetch(&s->unknown_job_solutions, 1u, __ATOMIC_RELAXED);
         ESP_LOGD(TAG, "Dropping solution for stale/unknown job_id=%u", (unsigned)sol->job_id);
         return;
     }
@@ -287,13 +360,20 @@ static void on_bm1746_solution(const bm1746_solution_t * sol, void * ctx)
     zcash_hashrate_solution(s_hashrate, true, solution_difficulty, esp_timer_get_time());
     pthread_mutex_unlock(&s_hashrate_lock);
     if (!zcash_stratum_hash_meets_target(hash_be, slot->target_be)) {
-        s->below_target_solutions++;
+        __atomic_add_fetch(&s->below_target_solutions, 1u, __ATOMIC_RELAXED);
         return;
     }
 
     uint8_t nonce2[ZCASH_HEADER_NONCE_LEN];
     if (!zcash_stratum_extract_nonce2(header140, slot->nonce1_len, nonce2, slot->nonce2_len)) {
         ESP_LOGW(TAG, "Failed to extract nonce2 for verified share");
+        return;
+    }
+
+    pthread_mutex_lock(&s_submission_lock);
+    if (queued_solution_stale(s, item)) {
+        pthread_mutex_unlock(&s_submission_lock);
+        __atomic_add_fetch(&s->unknown_job_solutions, 1u, __ATOMIC_RELAXED);
         return;
     }
 
@@ -307,22 +387,108 @@ static void on_bm1746_solution(const bm1746_solution_t * sol, void * ctx)
                                              nonce2, slot->nonce2_len,
                                              sol->solution);
     if (len == 0u) {
+        pthread_mutex_unlock(&s_submission_lock);
         ESP_LOGW(TAG, "Failed to format mining.submit JSON");
         return;
     }
 
+    POOL_timing_record(s->gs, s->pool_idx, msg_id, (uint64_t)esp_timer_get_time());
     if (zcash_send_line(s, s->submit_buf, len)) {
         s->last_submit_id = msg_id;
         pthread_mutex_lock(&s_hashrate_lock);
+        /* Pool-credited difficulty: the last run showed the pool credits only
+         * the difficulty it assigned, even when that is below the chip floor. */
         zcash_hashrate_submit(s_hashrate, msg_id, zcash_hashrate_target_difficulty(slot->target_be));
         pthread_mutex_unlock(&s_hashrate_lock);
-        POOL_timing_record(s->gs, s->pool_idx, msg_id, (uint64_t)esp_timer_get_time());
         POOL_notify_submitted_share(s->gs, s->pool_idx);
         ESP_LOGI(TAG, "Submitted verified Zcash Equihash share (id=%lu, job=%s)",
                  (unsigned long)msg_id, slot->job.job_id);
     } else {
         ESP_LOGW(TAG, "Failed to send mining.submit over pool socket");
     }
+    pthread_mutex_unlock(&s_submission_lock);
+}
+
+
+static void zcash_share_task(void * arg)
+{
+    zcash_session_t * s = (zcash_session_t *)arg;
+    for (;;) {
+        if (xQueueReceive(s_solution_queue, s_worker_item, portMAX_DELAY) != pdTRUE) {
+            continue;
+        }
+        pthread_mutex_lock(&s_worker_lock);
+        pthread_mutex_lock(&s_pipeline_lock);
+        bool current = s_pipeline_active && s_pipeline_session == s &&
+                       s_worker_item->session_generation == s_pipeline_generation;
+        pthread_mutex_unlock(&s_pipeline_lock);
+        if (current) {
+            process_bm1746_solution(s, s_worker_item);
+        }
+        pthread_mutex_unlock(&s_worker_lock);
+    }
+}
+
+static bool zcash_pipeline_start(zcash_session_t * s)
+{
+    if (s_solution_queue == NULL) {
+        s_solution_queue = xQueueCreateWithCaps(ZCASH_SOLUTION_QUEUE_LEN,
+                                                sizeof(zcash_queued_solution_t),
+                                                MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    }
+    if (s_rx_item == NULL) {
+        s_rx_item = heap_caps_calloc(1, sizeof(*s_rx_item), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    }
+    if (s_worker_item == NULL) {
+        s_worker_item = heap_caps_calloc(1, sizeof(*s_worker_item), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    }
+    if (s_solution_queue == NULL || s_rx_item == NULL || s_worker_item == NULL) {
+        return false;
+    }
+    if (!BM1746_rx_start()) {
+        return false;
+    }
+    static bool worker_started = false;
+    if (!worker_started) {
+        if (xTaskCreatePinnedToCoreWithCaps(zcash_share_task, "zcash_share", 16384, s,
+                                            ZCASH_SHARE_TASK_PRIORITY, NULL, BM1746_RX_CORE,
+                                            MALLOC_CAP_SPIRAM) != pdPASS) {
+            return false;
+        }
+        worker_started = true;
+    }
+    BM1746_rx_bind(enqueue_bm1746_solution, s);
+    return true;
+}
+
+static void zcash_pipeline_attach(zcash_session_t * s)
+{
+    pthread_mutex_lock(&s_pipeline_lock);
+    s_pipeline_generation++;
+    s_pipeline_session = s;
+    s_pipeline_active = true;
+    pthread_mutex_unlock(&s_pipeline_lock);
+}
+
+static void zcash_pipeline_detach(void)
+{
+    pthread_mutex_lock(&s_pipeline_lock);
+    s_pipeline_active = false;
+    s_pipeline_generation++;
+    s_pipeline_session = NULL;
+    pthread_mutex_unlock(&s_pipeline_lock);
+
+    /* Finish any in-progress submission before closing the pool transport. */
+    pthread_mutex_lock(&s_worker_lock);
+    pthread_mutex_unlock(&s_worker_lock);
+}
+
+void zcash_get_pipeline_stats(zcash_pipeline_stats_t * out)
+{
+    if (out == NULL) return;
+    out->queue_dropped = __atomic_load_n(&s_queue_dropped, __ATOMIC_RELAXED);
+    out->queue_depth = s_solution_queue != NULL ? (uint32_t)uxQueueMessagesWaiting(s_solution_queue) : 0u;
+    out->queue_capacity = ZCASH_SOLUTION_QUEUE_LEN;
 }
 
 static void handle_stratum_json_line(zcash_session_t * s, const char * line)
@@ -441,7 +607,16 @@ static void handle_stratum_json_line(zcash_session_t * s, const char * line)
             ESP_LOGE(TAG, "Zcash Stratum authorization rejected");
             POOL_set_error(s->gs, s->pool_idx, "Authorization rejected");
         }
+    } else if (s->suggest_id != 0u && msg_id == s->suggest_id) {
+        if (error_item != NULL && !cJSON_IsNull(error_item)) {
+            ESP_LOGW(TAG, "Pool declined suggested difficulty %u; using the pool's target",
+                     (unsigned)ZCASH_STRATUM_CHIP_DIFFICULTY);
+        } else {
+            ESP_LOGI(TAG, "Pool answered mining.suggest_difficulty %u; using the pool's target",
+                     (unsigned)ZCASH_STRATUM_CHIP_DIFFICULTY);
+        }
     } else if (msg_id >= 3u) {
+        pthread_mutex_lock(&s_submission_lock);
         float rt_ms = POOL_timing_calculate_ms(s->gs, s->pool_idx, msg_id, (uint64_t)esp_timer_get_time());
         if (rt_ms >= 0.0f) {
             POOL_record_response_time(s->gs, s->pool_idx, rt_ms, 1u);
@@ -465,6 +640,7 @@ static void handle_stratum_json_line(zcash_session_t * s, const char * line)
             POOL_notify_rejected_share(s->gs, s->pool_idx, reason);
             ESP_LOGW(TAG, "Zcash share rejected (id=%lu): %s", (unsigned long)msg_id, reason);
         }
+        pthread_mutex_unlock(&s_submission_lock);
     }
 
     cJSON_Delete(root);
@@ -484,10 +660,13 @@ static bool poll_stratum_rx(zcash_session_t * s)
         s->rx_len = 0u;
     }
 
+    bool tls = session_uses_tls(s);
+    if (tls) pthread_mutex_lock(&s_tls_lock);
     int n = esp_transport_read(s->transport,
                                s->rx_buf + s->rx_len,
                                (int)(ZCASH_RX_LINE_BUF_SIZE - 1u - s->rx_len),
                                50);
+    if (tls) pthread_mutex_unlock(&s_tls_lock);
     if (n <= 0) {
         return false;
     }
@@ -529,6 +708,7 @@ static void run_zcash_pool_session(zcash_session_t * s, uint16_t pool_idx)
     s->next_msg_id = 1u;
     s->subscribe_id = 0u;
     s->authorize_id = 0u;
+    s->suggest_id = 0u;
     s->last_submit_id = 0u;
     s->nonce1_len = 0u;
     s->nonce2_len = 0u;
@@ -598,6 +778,18 @@ static void run_zcash_pool_session(zcash_session_t * s, uint16_t pool_idx)
         goto cleanup;
     }
 
+    /* Every new connection and reconnect requests the chip's difficulty floor.
+     * This is only a suggestion: never wait for a reply or change the target here. */
+    s->suggest_id = s->next_msg_id++;
+    size_t suggest_len = zcash_stratum_format_suggest_difficulty(
+        tx_buf, sizeof(tx_buf), s->suggest_id, ZCASH_STRATUM_CHIP_DIFFICULTY);
+    if (suggest_len != 0u && zcash_send_line(s, tx_buf, suggest_len)) {
+        ESP_LOGI(TAG, "Sent mining.suggest_difficulty %u", (unsigned)ZCASH_STRATUM_CHIP_DIFFICULTY);
+    } else {
+        ESP_LOGW(TAG, "Could not send mining.suggest_difficulty; continuing with the pool's target");
+    }
+
+    zcash_pipeline_attach(s);
     s->last_dispatch_us = esp_timer_get_time();
     s->last_tmp451_us = s->last_dispatch_us;
 
@@ -608,11 +800,8 @@ static void run_zcash_pool_session(zcash_session_t * s, uint16_t pool_idx)
             break;
         }
 
-        if (!BM1746_uart_is_reserved()) {
-            (void)BM1746_poll_rx(on_bm1746_solution, s, 20u);
-        } else {
-            vTaskDelay(pdMS_TO_TICKS(20));
-        }
+        /* UART reception and share verification run in their own tasks. */
+        vTaskDelay(pdMS_TO_TICKS(20));
 
         int64_t now_us = esp_timer_get_time();
 
@@ -682,9 +871,20 @@ static void run_zcash_pool_session(zcash_session_t * s, uint16_t pool_idx)
                      (unsigned long)st.incomplete_sets, (unsigned long)st.tag_mismatches,
                      (unsigned long)st.solutions_assembled, (unsigned long)dropped,
                      (unsigned long)s->dispatch_count);
+            serial_uart_stats_t uart;
+            zcash_pipeline_stats_t pipe;
+            BM1746_get_uart_stats(&uart);
+            zcash_get_pipeline_stats(&pipe);
+            ESP_LOGI(TAG, "BM1746 UART errors: fifo_overflow=%lu buffer_full=%lu uart_framing=%lu parity=%lu breaks=%lu read_errors=%lu discarded_bytes=%lu incomplete=%lu queue=%lu/%lu queue_dropped=%lu",
+                     (unsigned long)uart.fifo_overflows, (unsigned long)uart.buffer_full,
+                     (unsigned long)uart.frame_errors, (unsigned long)uart.parity_errors,
+                     (unsigned long)uart.breaks, (unsigned long)uart.read_errors,
+                     (unsigned long)st.discarded_bytes, (unsigned long)st.incomplete_sets,
+                     (unsigned long)pipe.queue_depth, (unsigned long)pipe.queue_capacity,
+                     (unsigned long)pipe.queue_dropped);
             ESP_LOGI(TAG, "Zcash result filter: below_target=%lu unknown_or_stale_job=%lu pool_difficulty=%.3f job_age=%lld ms",
-                     (unsigned long)s->below_target_solutions,
-                     (unsigned long)s->unknown_job_solutions,
+                     (unsigned long)__atomic_load_n(&s->below_target_solutions, __ATOMIC_RELAXED),
+                     (unsigned long)__atomic_load_n(&s->unknown_job_solutions, __ATOMIC_RELAXED),
                      s->has_target ? zcash_hashrate_target_difficulty(s->target_be) : 0.0,
                      (long long)(s->has_job ? (now_us - s->current_job_received_us) / 1000 : -1));
             s->last_parser_log_us = now_us;
@@ -698,6 +898,7 @@ static void run_zcash_pool_session(zcash_session_t * s, uint16_t pool_idx)
     }
 
 cleanup:
+    zcash_pipeline_detach();
     BM1746_set_temperature_poller_active(false);
     if (s->transport != NULL) {
         esp_transport_close(s->transport);
@@ -752,6 +953,11 @@ void zcash_mining_task(void * pvParameters)
         free(s);
         vTaskDelete(NULL);
         return;
+    }
+
+    while (!zcash_pipeline_start(s)) {
+        ESP_LOGE(TAG, "Could not start BM1746 receive and share tasks; retrying");
+        vTaskDelay(pdMS_TO_TICKS(ZCASH_RECONNECT_DELAY_MS));
     }
 
     ESP_LOGI(TAG, "Zcash Equihash (200,9) mining task started");

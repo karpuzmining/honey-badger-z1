@@ -298,6 +298,23 @@ int main(void)
         expect_u32("no long CRC errors", p2.stats.long_crc_err, 0u);
     }
 
+    {
+        static bm1746_stream_parser_t diag;
+        const uint8_t noise[] = {0x00u, 0x11u, 0xAAu, 0x22u, 0xAAu, 0xAAu, 0x55u, 0x01u};
+        bm1746_stream_parser_init(&diag);
+        bm1746_stream_parser_feed(&diag, noise, sizeof(noise), NULL, NULL, NULL);
+        expect_u32("count bytes discarded while resynchronizing", diag.stats.discarded_bytes, 5u);
+        diag.frag_mask = 0x0003u;
+        diag.stats.long_crc_err = 2u;
+        bm1746_stream_parser_reset(&diag);
+        expect_u32("reset counts abandoned incomplete solution", diag.stats.incomplete_sets, 1u);
+        expect_u32("reset preserves discarded byte count", diag.stats.discarded_bytes, 5u);
+        expect_u32("reset preserves CRC errors", diag.stats.long_crc_err, 2u);
+        expect_u32("reset clears partial frame", (uint32_t)diag.rx_len, 0u);
+        bm1746_stream_parser_reset(&diag);
+        expect_u32("empty reset does not add incomplete solution", diag.stats.incomplete_sets, 1u);
+    }
+
     if (failures != 0) {
         fprintf(stderr, "%d BM1746 protocol check(s) failed\n", failures);
         return 1;

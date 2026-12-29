@@ -18,6 +18,13 @@
 
 void zcash_mining_task(void * pvParameters);
 void zcash_hashrate_refresh(GlobalState * gs);
+typedef struct {
+    uint32_t queue_dropped;
+    uint32_t queue_depth;
+    uint32_t queue_capacity;
+} zcash_pipeline_stats_t;
+
+void zcash_get_pipeline_stats(zcash_pipeline_stats_t * out);
 void zcash_hashrate_get_values(zcash_hashrate_values_t * out);
 
 #endif /* ZCASH_MINING_TASK_H_ */

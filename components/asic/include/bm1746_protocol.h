@@ -108,6 +108,7 @@ typedef struct {
     uint32_t incomplete_sets;
     uint32_t tag_mismatches;
     uint32_t solutions_assembled;
+    uint32_t discarded_bytes;
 } bm1746_parser_stats_t;
 
 typedef void (*bm1746_short_cb_t)(const bm1746_short_resp_t * resp, void * ctx);
@@ -152,6 +153,8 @@ bool bm1746_is_chip_id_response(const uint8_t frame[BM1746_SHORT_RESP_LEN]);
 
 /* Stream parser and 16-fragment 1344-byte solution reassembler */
 void bm1746_stream_parser_init(bm1746_stream_parser_t * parser);
+/* Reset framing state but keep cumulative diagnostics since boot. */
+void bm1746_stream_parser_reset(bm1746_stream_parser_t * parser);
 void bm1746_stream_parser_feed(bm1746_stream_parser_t * parser,
                                const uint8_t * data, size_t len,
                                bm1746_short_cb_t on_short,

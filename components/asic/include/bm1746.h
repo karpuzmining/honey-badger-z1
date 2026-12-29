@@ -6,6 +6,7 @@
 #include "asic.h"
 #include "asic_job.h"
 #include "bm1746_protocol.h"
+#include "serial.h"
 
 typedef struct GlobalState GlobalState;
 
@@ -29,6 +30,10 @@ typedef struct GlobalState GlobalState;
 uint8_t BM1746_init(GlobalState * GLOBAL_STATE);
 void BM1746_send_work(GlobalState * GLOBAL_STATE, const asic_job_t * next_job);
 bool BM1746_send_zcash_header(uint8_t job_id, const uint8_t header140[BM1746_WORK_HEADER_LEN]);
+#define BM1746_RX_CORE 1
+bool BM1746_rx_start(void);
+void BM1746_rx_bind(bm1746_solution_cb_t on_solution, void * ctx);
+void BM1746_get_uart_stats(serial_uart_stats_t * out);
 size_t BM1746_poll_rx(bm1746_solution_cb_t on_solution, void * ctx, uint16_t timeout_ms);
 bool BM1746_request_tmp451_read(uint8_t tmp_reg);
 void BM1746_set_temperature_poller_active(bool active);

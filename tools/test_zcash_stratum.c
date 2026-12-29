@@ -145,6 +145,21 @@ int main(void)
     expect_true("submit carries patched nonce2 tail 12345678", strstr(submit_buf, "12345678\"") != NULL);
     expect_true("submit ends with newline", submit_buf[submit_len - 1u] == '\n');
 
+    char suggest_buf[128];
+    const char *suggest_expected = "{\"id\":3,\"method\":\"mining.suggest_difficulty\",\"params\":[8]}\n";
+    size_t suggest_len = zcash_stratum_format_suggest_difficulty(
+        suggest_buf, sizeof(suggest_buf), 3u, ZCASH_STRATUM_CHIP_DIFFICULTY);
+    expect_true("suggest chip floor difficulty 8", strcmp(suggest_buf, suggest_expected) == 0);
+    expect_true("suggest length", suggest_len == strlen(suggest_expected));
+    expect_true("suggest fits exact buffer",
+                zcash_stratum_format_suggest_difficulty(suggest_buf, suggest_len + 1u, 3u, 8u) == suggest_len);
+    expect_true("suggest rejects small buffer",
+                zcash_stratum_format_suggest_difficulty(suggest_buf, suggest_len, 3u, 8u) == 0u);
+    expect_true("suggest rejects null buffer",
+                zcash_stratum_format_suggest_difficulty(NULL, 10u, 3u, 8u) == 0u);
+    expect_true("suggest rejects zero difficulty",
+                zcash_stratum_format_suggest_difficulty(suggest_buf, sizeof(suggest_buf), 3u, 0u) == 0u);
+
     /* Reject unsafe JSON characters */
     expect_true("reject quote in worker",
                 zcash_stratum_format_authorize(auth_buf, sizeof(auth_buf), 2u, "bad\"worker", "x") == 0u);

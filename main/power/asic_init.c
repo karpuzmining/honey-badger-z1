@@ -110,12 +110,8 @@ uint8_t asic_initialize(GlobalState *GLOBAL_STATE, asic_init_mode_t mode, uint32
             return 0;
         }
 
-        if (!nvs_config_has_key(NVS_CONFIG_ASIC_FREQUENCY) ||
-            GLOBAL_STATE->POWER_MANAGEMENT_MODULE.frequency_value < (float)BM1746_PLL_MIN_MHZ ||
-            GLOBAL_STATE->POWER_MANAGEMENT_MODULE.frequency_value > (float)BM1746_PLL_MAX_MHZ) {
-            GLOBAL_STATE->POWER_MANAGEMENT_MODULE.frequency_value =
-                (float)GLOBAL_STATE->DEVICE_CONFIG.family.asic.default_frequency_mhz;
-        }
+        GLOBAL_STATE->POWER_MANAGEMENT_MODULE.frequency_value =
+            nvs_config_get_float(NVS_CONFIG_ASIC_FREQUENCY);
 
         uint8_t chips = BM1746_init(GLOBAL_STATE);
         if (chips == 0) {

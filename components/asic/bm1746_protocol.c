@@ -266,6 +266,19 @@ void bm1746_stream_parser_init(bm1746_stream_parser_t * parser)
     memset(parser, 0, sizeof(*parser));
 }
 
+void bm1746_stream_parser_reset(bm1746_stream_parser_t * parser)
+{
+    if (parser == NULL) {
+        return;
+    }
+    bm1746_parser_stats_t stats = parser->stats;
+    if (parser->frag_mask != 0u) {
+        stats.incomplete_sets++;
+    }
+    memset(parser, 0, sizeof(*parser));
+    parser->stats = stats;
+}
+
 static void handle_long_fragment(bm1746_stream_parser_t * parser,
                                  const uint8_t * record,
                                  bm1746_solution_cb_t on_solution,
@@ -359,6 +372,8 @@ void bm1746_stream_parser_feed(bm1746_stream_parser_t * parser,
             if (b == BM1746_CHIP_PREAMBLE_0) {
                 parser->rx_buf[0] = b;
                 parser->rx_len = 1u;
+            } else {
+                parser->stats.discarded_bytes++;
             }
             continue;
         }
@@ -369,9 +384,11 @@ void bm1746_stream_parser_feed(bm1746_stream_parser_t * parser,
                 parser->rx_len = 2u;
                 parser->expected_len = 0u;
             } else if (b == BM1746_CHIP_PREAMBLE_0) {
+                parser->stats.discarded_bytes++;
                 parser->rx_buf[0] = b;
                 parser->rx_len = 1u;
             } else {
+                parser->stats.discarded_bytes += 2u;
                 parser->rx_len = 0u;
             }
             continue;
