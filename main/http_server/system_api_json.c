@@ -19,6 +19,7 @@
 #include "statistics_task.h"
 #include "zcash_mining_task.h"
 #include "bm1746.h"
+#include "serial.h"
 #include "asic.h"
 #include "asic_common.h"
 #include "yyjson_utils.h"
@@ -155,6 +156,12 @@ static void system_api_add_telemetry(yyjson_mut_doc *doc, yyjson_mut_val *root, 
             yyjson_mut_obj_add_uint(doc, rx, "queueDepth", pipe.queue_depth);
             yyjson_mut_obj_add_uint(doc, rx, "queueCapacity", pipe.queue_capacity);
             yyjson_mut_obj_add_uint(doc, rx, "queueDropped", pipe.queue_dropped);
+            yyjson_mut_obj_add_uint(doc, rx, "fifoThreshold", SERIAL_get_rx_fifo_threshold());
+#ifdef CONFIG_UART_ISR_IN_IRAM
+            yyjson_mut_obj_add_bool(doc, rx, "uartIsrInIram", true);
+#else
+            yyjson_mut_obj_add_bool(doc, rx, "uartIsrInIram", false);
+#endif
             yyjson_mut_obj_add_val(doc, root, "bm1746Rx", rx);
         }
     } else {

@@ -16,6 +16,7 @@ typedef struct {
 
 void SERIAL_get_uart_stats(serial_uart_stats_t * out);
 size_t SERIAL_rx_available(void);
+uint8_t SERIAL_get_rx_fifo_threshold(void);
 
 typedef enum
 {

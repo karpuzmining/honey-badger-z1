@@ -279,7 +279,7 @@ void bm1746_stream_parser_reset(bm1746_stream_parser_t * parser)
     parser->stats = stats;
 }
 
-static void handle_long_fragment(bm1746_stream_parser_t * parser,
+static bool handle_long_fragment(bm1746_stream_parser_t * parser,
                                  const uint8_t * record,
                                  bm1746_solution_cb_t on_solution,
                                  void * ctx)
@@ -289,7 +289,7 @@ static void handle_long_fragment(bm1746_stream_parser_t * parser,
 
     if (calc_crc != rx_crc) {
         parser->stats.long_crc_err++;
-        return;
+        return false;
     }
 
     parser->stats.long_ok++;
@@ -306,13 +306,13 @@ static void handle_long_fragment(bm1746_stream_parser_t * parser,
     parser->frag_mask |= (uint16_t)(1u << frag_idx);
 
     if (frag_idx != (BM1746_LONG_FRAG_COUNT - 1u)) {
-        return;
+        return true;
     }
 
     if (parser->frag_mask != 0xFFFFu) {
         parser->stats.incomplete_sets++;
         parser->frag_mask = 0u;
-        return;
+        return true;
     }
 
     /* Verify the 3-byte tag at record[1..3] matches across all 16 fragments */
@@ -322,7 +322,7 @@ static void handle_long_fragment(bm1746_stream_parser_t * parser,
             parser->frags[i][3] != parser->frags[0][3]) {
             parser->stats.tag_mismatches++;
             parser->frag_mask = 0u;
-            return;
+            return true;
         }
     }
 
@@ -353,6 +353,79 @@ static void handle_long_fragment(bm1746_stream_parser_t * parser,
     if (on_solution != NULL) {
         on_solution(&sol, ctx);
     }
+    return true;
+}
+
+/* Feed one byte. Returns true if a complete frame failed its CRC; in that
+ * case rx_buf still contains the failed frame. */
+static bool parser_feed_byte(bm1746_stream_parser_t * parser, uint8_t b,
+                             bm1746_short_cb_t on_short,
+                             bm1746_solution_cb_t on_solution, void * ctx)
+{
+
+    if (parser->rx_len == 0u) {
+        if (b == BM1746_CHIP_PREAMBLE_0) {
+            parser->rx_buf[0] = b;
+            parser->rx_len = 1u;
+        } else {
+            parser->stats.discarded_bytes++;
+        }
+        return false;
+    }
+
+    if (parser->rx_len == 1u) {
+        if (b == BM1746_CHIP_PREAMBLE_1) {
+            parser->rx_buf[1] = b;
+            parser->rx_len = 2u;
+            parser->expected_len = 0u;
+        } else if (b == BM1746_CHIP_PREAMBLE_0) {
+            parser->stats.discarded_bytes++;
+            parser->rx_buf[0] = b;
+            parser->rx_len = 1u;
+        } else {
+            parser->stats.discarded_bytes += 2u;
+            parser->rx_len = 0u;
+        }
+        return false;
+    }
+
+    if (parser->rx_len == 2u) {
+        parser->rx_buf[2] = b;
+        parser->rx_len = 3u;
+        parser->expected_len = ((b & 0xF0u) == 0xE0u)
+                                   ? BM1746_LONG_FRAG_FRAME_LEN
+                                   : BM1746_SHORT_RESP_LEN;
+        return false;
+    }
+
+    parser->rx_buf[parser->rx_len++] = b;
+    if (parser->rx_len < parser->expected_len) {
+        return false;
+    }
+
+    bool bad;
+    if (parser->expected_len == BM1746_LONG_FRAG_FRAME_LEN) {
+        bad = !handle_long_fragment(parser, parser->rx_buf + 2, on_solution, ctx);
+    } else {
+        bm1746_short_resp_t resp;
+        bad = !bm1746_decode_short_response(parser->rx_buf, &resp);
+        if (!bad) {
+            parser->stats.short_ok++;
+            if (on_short != NULL) {
+                on_short(&resp, ctx);
+            }
+        } else {
+            parser->stats.short_crc_err++;
+        }
+    }
+
+    if (bad) {
+        /* Keep the failed frame for the caller to rescan. */
+        return true;
+    }
+    parser->rx_len = 0u;
+    parser->expected_len = 0u;
+    return false;
 }
 
 void bm1746_stream_parser_feed(bm1746_stream_parser_t * parser,
@@ -367,63 +440,35 @@ void bm1746_stream_parser_feed(bm1746_stream_parser_t * parser,
 
     for (size_t i = 0; i < len; i++) {
         uint8_t b = data[i];
+        uint8_t replay[BM1746_LONG_FRAG_FRAME_LEN];
+        size_t replay_pos = 0u;
+        size_t replay_len = 0u;
 
-        if (parser->rx_len == 0u) {
-            if (b == BM1746_CHIP_PREAMBLE_0) {
-                parser->rx_buf[0] = b;
-                parser->rx_len = 1u;
-            } else {
-                parser->stats.discarded_bytes++;
-            }
-            continue;
-        }
-
-        if (parser->rx_len == 1u) {
-            if (b == BM1746_CHIP_PREAMBLE_1) {
-                parser->rx_buf[1] = b;
-                parser->rx_len = 2u;
-                parser->expected_len = 0u;
-            } else if (b == BM1746_CHIP_PREAMBLE_0) {
-                parser->stats.discarded_bytes++;
-                parser->rx_buf[0] = b;
-                parser->rx_len = 1u;
-            } else {
-                parser->stats.discarded_bytes += 2u;
-                parser->rx_len = 0u;
-            }
-            continue;
-        }
-
-        if (parser->rx_len == 2u) {
-            parser->rx_buf[2] = b;
-            parser->rx_len = 3u;
-            parser->expected_len = ((b & 0xF0u) == 0xE0u)
-                                       ? BM1746_LONG_FRAG_FRAME_LEN
-                                       : BM1746_SHORT_RESP_LEN;
-            continue;
-        }
-
-        parser->rx_buf[parser->rx_len++] = b;
-        if (parser->rx_len < parser->expected_len) {
-            continue;
-        }
-
-        if (parser->expected_len == BM1746_LONG_FRAG_FRAME_LEN) {
-            handle_long_fragment(parser, parser->rx_buf + 2, on_solution, ctx);
-        } else {
-            bm1746_short_resp_t resp;
-            if (bm1746_decode_short_response(parser->rx_buf, &resp)) {
-                parser->stats.short_ok++;
-                if (on_short != NULL) {
-                    on_short(&resp, ctx);
+        for (;;) {
+            if (parser_feed_byte(parser, b, on_short, on_solution, ctx)) {
+                /* Bytes lost by the UART can join a partial frame to the next
+                 * one. Rescan everything after the failed frame's first byte
+                 * so that intact later frames are not discarded with it.
+                 * Each failure removes at least one byte. */
+                uint8_t next[BM1746_LONG_FRAG_FRAME_LEN];
+                size_t n = parser->rx_len - 1u;
+                size_t rest = replay_len - replay_pos;
+                memcpy(next, parser->rx_buf + 1, n);
+                if (rest > 0u) {
+                    memcpy(next + n, replay + replay_pos, rest);
+                    n += rest;
                 }
-            } else {
-                parser->stats.short_crc_err++;
+                memcpy(replay, next, n);
+                replay_pos = 0u;
+                replay_len = n;
+                parser->rx_len = 0u;
+                parser->expected_len = 0u;
             }
+            if (replay_pos >= replay_len) {
+                break;
+            }
+            b = replay[replay_pos++];
         }
-
-        parser->rx_len = 0u;
-        parser->expected_len = 0u;
     }
 }
 

@@ -45,6 +45,9 @@ jobs:
             components/asic/bm1746_protocol.c components/asic/crc.c -lm
           /tmp/test_bm1746_protocol
 
+      - name: Test Z1 Mini UART hardware FIFO threshold
+        run: python3 tools/test_z1_serial.py
+
       - name: Test Equihash (200,9) verification and double-SHA256 target check
         run: |
           gcc -std=c11 -Wall -Wextra -Werror -O2 -I components/equihash/include \

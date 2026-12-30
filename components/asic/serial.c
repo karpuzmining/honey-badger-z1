@@ -32,6 +32,12 @@ static QueueHandle_t s_uart_events = NULL;
 static SemaphoreHandle_t s_uart_events_mutex = NULL;
 static serial_uart_stats_t s_uart_stats;
 static portMUX_TYPE s_uart_stats_mux = portMUX_INITIALIZER_UNLOCKED;
+static volatile uint8_t s_rx_fifo_threshold = 0;
+
+uint8_t SERIAL_get_rx_fifo_threshold(void)
+{
+    return s_rx_fifo_threshold;
+}
 
 void SERIAL_get_uart_stats(serial_uart_stats_t * out)
 {
@@ -94,7 +100,15 @@ esp_err_t SERIAL_init(void)
         ESP_ERROR_CHECK_WITHOUT_ABORT(uart_wait_tx_done(UART_NUM_1, 1000 / portTICK_PERIOD_MS));
         ESP_ERROR_CHECK_WITHOUT_ABORT(uart_set_baudrate(UART_NUM_1, UART_FREQ));
         uart_flush(UART_NUM_1);
+#ifdef CONFIG_HONEY_BADGER_Z1_ENABLE_MINING
+        esp_err_t threshold_err = uart_set_rx_full_threshold(UART_NUM_1, SERIAL_Z1_RX_FIFO_THRESHOLD);
+        if (threshold_err == ESP_OK) {
+            s_rx_fifo_threshold = SERIAL_Z1_RX_FIFO_THRESHOLD;
+        }
+        return threshold_err;
+#else
         return ESP_OK;
+#endif
     }
 
     // Mining build records UART driver errors through an event queue.
@@ -111,6 +125,14 @@ esp_err_t SERIAL_init(void)
         portENTER_CRITICAL(&s_uart_stats_mux);
         s_uart_events = events;
         portEXIT_CRITICAL(&s_uart_stats_mux);
+        err = uart_set_rx_full_threshold(UART_NUM_1, SERIAL_Z1_RX_FIFO_THRESHOLD);
+        if (err == ESP_OK) {
+            s_rx_fifo_threshold = SERIAL_Z1_RX_FIFO_THRESHOLD;
+            ESP_LOGI(TAG, "UART1 RX FIFO interrupt threshold: %d of %d bytes",
+                     SERIAL_Z1_RX_FIFO_THRESHOLD, SERIAL_HW_RX_FIFO_LEN);
+        } else {
+            ESP_LOGE(TAG, "Failed to set UART1 RX FIFO threshold: %d", (int)err);
+        }
     }
     return err;
 #else
@@ -132,6 +154,13 @@ esp_err_t SERIAL_set_baud(int baud)
 
     ESP_ERROR_CHECK_WITHOUT_ABORT(uart_set_baudrate(UART_NUM_1, baud));
 
+#ifdef CONFIG_HONEY_BADGER_Z1_ENABLE_MINING
+    if (uart_is_driver_installed(UART_NUM_1)) {
+        esp_err_t err = uart_set_rx_full_threshold(UART_NUM_1, SERIAL_Z1_RX_FIFO_THRESHOLD);
+        s_rx_fifo_threshold = err == ESP_OK ? SERIAL_Z1_RX_FIFO_THRESHOLD : 0;
+        return err;
+    }
+#endif
     return ESP_OK;
 }
 

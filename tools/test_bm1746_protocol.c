@@ -88,6 +88,95 @@ static void make_solution_stream(uint8_t stream[16 * 93],
     }
 }
 
+
+static void test_recover_after_lost_bytes(void)
+{
+    static bm1746_stream_parser_t p;
+    static test_cb_ctx_t c;
+    static uint8_t broken[93];
+    static uint8_t good[16 * 93];
+    static uint8_t stream[93 + 16 * 93 + 9];
+    uint8_t solution[1344];
+    uint8_t tail[16];
+    for (size_t i = 0; i < sizeof(solution); i++) solution[i] = (uint8_t)(i * 7u + 3u);
+    for (size_t i = 0; i < sizeof(tail); i++) tail[i] = (uint8_t)(0x10u + i);
+    make_solution_stream(good, 0, 9, 2, solution, tail);
+
+    /* Remove bytes from the end of a fragment, as a hardware FIFO overflow
+     * does. Subsequent intact fragments must all be recovered. */
+    for (size_t keep = 1; keep < 93u; keep++) {
+        bm1746_stream_parser_init(&p);
+        memset(&c, 0, sizeof(c));
+        memcpy(stream, good, keep);
+        memcpy(stream + keep, good, sizeof(good));
+        size_t n = keep + sizeof(good);
+        size_t chunk = 1u + (keep % 31u);
+        for (size_t off = 0; off < n; off += chunk) {
+            size_t take = n - off < chunk ? n - off : chunk;
+            bm1746_stream_parser_feed(&p, stream + off, take, on_short_cb, on_sol_cb, &c);
+        }
+        if (c.sol_count != 1 || p.stats.long_ok != 16u) {
+            fprintf(stderr, "truncation keep=%u: solutions=%d long_ok=%u crc=%u\n",
+                    (unsigned)keep, c.sol_count, (unsigned)p.stats.long_ok,
+                    (unsigned)(p.stats.long_crc_err + p.stats.short_crc_err));
+            failures++;
+        }
+        expect_true("recovered solution content", memcmp(c.last_sol.solution, solution, sizeof(solution)) == 0);
+    }
+
+    /* A damaged first fragment can make the parser treat the following data
+     * as a short response. The short sensor reply after it must survive. */
+    {
+        uint8_t reply[9];
+        make_short_response(reply, BM1746_REG_I2C_CTRL, 0x01980160u, 0);
+        bm1746_stream_parser_init(&p);
+        memset(&c, 0, sizeof(c));
+        const uint8_t prefix[] = {0xAAu, 0x55u, 0x20u};
+        memcpy(stream, prefix, sizeof(prefix));
+        memcpy(stream + sizeof(prefix), reply, sizeof(reply));
+        memcpy(stream + sizeof(prefix) + sizeof(reply), good, sizeof(good));
+        size_t n = sizeof(prefix) + sizeof(reply) + sizeof(good);
+        bm1746_stream_parser_feed(&p, stream, n, on_short_cb, on_sol_cb, &c);
+        expect_u32("reply recovered after bad short frame", (uint32_t)c.short_count, 1u);
+        expect_u32("solution recovered after bad short frame", (uint32_t)c.sol_count, 1u);
+    }
+
+    /* A valid fragment whose payload contains apparent preambles is still one
+     * frame and must not be split. */
+    {
+        memset(solution, 0, sizeof(solution));
+        for (size_t i = 0; i + 2u < sizeof(solution); i += 3u) {
+            solution[i] = 0xAAu;
+            solution[i + 1u] = 0x55u;
+            solution[i + 2u] = 0xE0u;
+        }
+        make_solution_stream(good, 0, 10, 3, solution, tail);
+        bm1746_stream_parser_init(&p);
+        memset(&c, 0, sizeof(c));
+        bm1746_stream_parser_feed(&p, good, sizeof(good), on_short_cb, on_sol_cb, &c);
+        expect_u32("embedded preambles in valid payload", (uint32_t)c.sol_count, 1u);
+        expect_u32("valid payload produces no CRC errors", p.stats.long_crc_err + p.stats.short_crc_err, 0u);
+    }
+
+    /* Deterministic noise plus valid data exercises repeated rescanning. */
+    {
+        uint32_t state = 12345u;
+        bm1746_stream_parser_init(&p);
+        for (size_t round = 0; round < 2000u; round++) {
+            for (size_t i = 0; i < sizeof(broken); i++) {
+                state = state * 1664525u + 1013904223u;
+                uint8_t v = (uint8_t)(state >> 24);
+                if ((v & 3u) == 0u) v = 0xAAu;
+                else if ((v & 3u) == 1u) v = 0x55u;
+                else if ((v & 7u) == 2u) v = 0xE0u;
+                broken[i] = v;
+            }
+            bm1746_stream_parser_feed(&p, broken, sizeof(broken), NULL, NULL, NULL);
+            expect_true("parser remains within frame buffer", p.rx_len < BM1746_LONG_FRAG_FRAME_LEN);
+        }
+    }
+}
+
 int main(void)
 {
     /* 1. Short commands & CRC5 parity with components/asic/crc.c */
@@ -314,6 +403,8 @@ int main(void)
         bm1746_stream_parser_reset(&diag);
         expect_u32("empty reset does not add incomplete solution", diag.stats.incomplete_sets, 1u);
     }
+
+    test_recover_after_lost_bytes();
 
     if (failures != 0) {
         fprintf(stderr, "%d BM1746 protocol check(s) failed\n", failures);
