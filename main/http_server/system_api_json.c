@@ -52,6 +52,21 @@ static void system_api_add_telemetry(yyjson_mut_doc *doc, yyjson_mut_val *root, 
 
     // Power Group
     yyjson_mut_obj_add_float(doc, root, "power", g->POWER_MANAGEMENT_MODULE.power);
+    if (g->DEVICE_CONFIG.family.id == Z1MINI) {
+        float input_power = g->POWER_MANAGEMENT_MODULE.input_power;
+        float input_current = g->POWER_MANAGEMENT_MODULE.input_current;
+        if (isfinite(input_power) && (input_power > 0.0f ||
+            (input_power == 0.0f && g->POWER_MANAGEMENT_MODULE.power < 20.0f))) {
+            yyjson_mut_obj_add_float(doc, root, "inputPower", input_power);
+        } else {
+            yyjson_mut_obj_add_null(doc, root, "inputPower");
+        }
+        if (isfinite(input_current) && input_current >= 0.0f) {
+            yyjson_mut_obj_add_float(doc, root, "inputCurrent", input_current);
+        } else {
+            yyjson_mut_obj_add_null(doc, root, "inputCurrent");
+        }
+    }
     yyjson_mut_obj_add_float(doc, root, "voltage", g->POWER_MANAGEMENT_MODULE.voltage);
     yyjson_mut_obj_add_float(doc, root, "current", g->POWER_MANAGEMENT_MODULE.current);
     yyjson_mut_obj_add_float(doc, root, "temp", g->POWER_MANAGEMENT_MODULE.chip_temp_avg);
@@ -81,12 +96,15 @@ static void system_api_add_telemetry(yyjson_mut_doc *doc, yyjson_mut_val *root, 
                            g->SYSTEM_MODULE.is_connected && !g->SYSTEM_MODULE.mining_paused;
         yyjson_mut_obj_add_double(doc, root, "hashRatePool", pool_active ? v.pool : 0.0);
         double efficiency = 0.0;
+        float efficiency_input = g->POWER_MANAGEMENT_MODULE.input_power;
+        bool efficiency_from_input = isfinite(efficiency_input) && efficiency_input > 0.0f;
         if (pool_active && !g->SYSTEM_MODULE.power_fault) {
-            efficiency = zcash_efficiency_j_per_ksol(g->POWER_MANAGEMENT_MODULE.power,
+            efficiency = zcash_efficiency_j_per_ksol(efficiency_from_input ? efficiency_input : g->POWER_MANAGEMENT_MODULE.power,
                 g->POWER_MANAGEMENT_MODULE.core_voltage, g->POWER_MANAGEMENT_MODULE.current,
                 g->SYSTEM_MODULE.current_hashrate);
         }
         yyjson_mut_obj_add_double(doc, root, "efficiencyJPerKSol", efficiency);
+        yyjson_mut_obj_add_str(doc, root, "efficiencySource", efficiency_from_input ? "input" : "output");
         double all_time = fmax((double)g->SYSTEM_MODULE.best_nonce_diff, v.best_difficulty);
         yyjson_mut_obj_add_double(doc, root, "bestDiff", all_time);
         yyjson_mut_obj_add_double(doc, root, "bestSessionDiff", v.best_difficulty);

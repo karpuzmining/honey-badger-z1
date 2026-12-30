@@ -1039,7 +1039,8 @@ export class HomeComponent implements OnInit, OnDestroy {
           this.systemInfoError$.next({ duration: 0, startTime: null });
         }
 
-        this.maxPower = Math.max(info.maxPower || 0, info.power || 0);
+        this.maxPower = Math.max(info.maxPower || 0, info.power || 0,
+          this.usesInputPower(info) ? (info.inputPower ?? 0) : 0);
         this.nominalVoltage = info.nominalVoltage || 5;
         this.maxTemp = Math.max(75, info.temp || 0, info.temp2 || 0, info.temptarget || 0);
         this.maxRpm = Math.max(7000, info.fanrpm || 0, info.fan2rpm || 0);
@@ -1392,10 +1393,25 @@ export class HomeComponent implements OnInit, OnDestroy {
     }
   }
 
+  public hasInputPowerValue(info: ISystemInfo): boolean {
+    return info.ASICModel === 'BM1746' && typeof info.inputPower === 'number' &&
+      Number.isFinite(info.inputPower) && info.inputPower >= 0;
+  }
+
+  public usesInputPower(info: ISystemInfo): boolean {
+    return this.hasInputPowerValue(info) && (info.inputPower ?? 0) > 0;
+  }
+
+  public hasInputCurrentValue(info: ISystemInfo): boolean {
+    return typeof info.inputCurrent === 'number' && Number.isFinite(info.inputCurrent) && info.inputCurrent >= 0;
+  }
+
   private calculateEfficiency(info: ISystemInfo, key: 'hashRate' | 'hashRate_1m' | 'expectedHashrate'): number {
     const hashrate = info[key];
     let power = info.power;
-    if (info.ASICModel === 'BM1746') {
+    if (this.usesInputPower(info)) {
+      power = info.inputPower as number;
+    } else if (info.ASICModel === 'BM1746') {
       // Frontend telemetry converts core voltage to V and output current to A.
       if (!Number.isFinite(power) || power <= 0) {
         power = info.coreVoltageActual * info.current;

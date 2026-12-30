@@ -534,7 +534,11 @@ components:
           description: Expected hashrate at current settings, in Gh/s (Z1 Mini BM1746 reports Sol/s, scaled from 55.6 kSol/s at 850 MHz)
         efficiencyJPerKSol:
           type: number
-          description: Z1 Mini efficiency from measured regulator power and chip-output hashrate, in J/kSol
+          description: Z1 Mini efficiency from input power, or output power if input is unavailable, and chip-output hashrate, in J/kSol
+        efficiencySource:
+          type: string
+          enum: [input, output]
+          description: Power measurement used for Z1 Mini efficiencyJPerKSol
         errorPercentage:
           type: number
           description: Hash error percentage
@@ -619,7 +623,15 @@ components:
           description: Current pool difficulty
         power:
           type: number
-          description: Power consumption in watts
+          description: Power consumption in watts (Z1 Mini reports regulator output power)
+        inputPower:
+          type: number
+          nullable: true
+          description: Z1 Mini regulator input power in watts, or null if unavailable
+        inputCurrent:
+          type: number
+          nullable: true
+          description: Z1 Mini regulator input current in milliamps, or null if unavailable
         power_fault:
           type: string
           description: Voltage regulator fault reason, if any

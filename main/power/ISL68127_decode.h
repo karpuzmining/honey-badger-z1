@@ -2,6 +2,7 @@
 #define ISL68127_DECODE_H_
 
 #include <stdbool.h>
+#include <math.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -49,6 +50,31 @@ static inline float isl68127_decode_iout_a(const uint8_t raw[2])
 static inline float isl68127_decode_pout_w(const uint8_t raw[2])
 {
     return (float)isl68127_decode_vout(raw);
+}
+
+/* ISL68127 READ_PIN (0x97): direct signed word, 1 W/LSB.
+ * READ_IIN (0x89): direct signed word, 0.01 A/LSB.
+ * Both limits are well above the Z1 Mini operating range. */
+static inline bool isl68127_decode_pin_w(const uint8_t * raw, float * out)
+{
+    if (out == NULL) return false;
+    *out = NAN;
+    if (raw == NULL) return false;
+    int16_t value = isl68127_decode_vout(raw);
+    if (value < 0 || value > 1000) return false;
+    *out = (float)value;
+    return true;
+}
+
+static inline bool isl68127_decode_iin_ma(const uint8_t * raw, float * out)
+{
+    if (out == NULL) return false;
+    *out = NAN;
+    if (raw == NULL) return false;
+    int16_t value = isl68127_decode_vout(raw);
+    if (value < 0 || value > 10000) return false;
+    *out = (float)value * 10.0f;
+    return true;
 }
 
 #endif /* ISL68127_DECODE_H_ */

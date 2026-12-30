@@ -17,6 +17,7 @@ typedef struct {
     float hashrate;
     float temperature;
     float power;
+    float input_power; /* 0 or NAN selects output power */
     float core_mv;
     float frequency;
     const char * ip;

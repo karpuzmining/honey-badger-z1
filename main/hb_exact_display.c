@@ -49,6 +49,21 @@ static int text_width(const lv_font_t * font, const char * text, int spacing)
     return size.x;
 }
 
+static bool hb_exact_input_power_fits(float power)
+{
+    if (!isfinite(power) || power <= 0 || power >= 1000) return false;
+    char text[16];
+    snprintf(text, sizeof(text), "%d W", (int)lroundf(power));
+    if (lroundf(power) <= 0) return false;
+    lv_font_glyph_dsc_t g = {0};
+    int bearing = 0;
+    const lv_font_t * font = layout[POWER].font;
+    if (lv_font_get_glyph_dsc(font, &g, (uint8_t)text[0], (uint8_t)text[1])) {
+        bearing = g.ofs_x;
+    }
+    return text_width(font, text, 0) - bearing <= layout[POWER].width;
+}
+
 static void set_value(int i, const char * text)
 {
     if (!labels[i]) return;
@@ -186,8 +201,12 @@ void hb_exact_update(const hb_exact_values_t * v)
     else snprintf(b, sizeof(b), "--°C");
     set_value(TEMP, b);
 
-    if (isfinite(v->power) && v->power >= 0 && v->power < 10000)
-        snprintf(b, sizeof(b), "%d W", (int)lroundf(v->power));
+    float shown_power = v->power;
+    if (hb_exact_input_power_fits(v->input_power)) {
+        shown_power = v->input_power;
+    }
+    if (isfinite(shown_power) && shown_power >= 0 && shown_power < 10000)
+        snprintf(b, sizeof(b), "%d W", (int)lroundf(shown_power));
     else snprintf(b, sizeof(b), "-- W");
     set_value(POWER, b);
 

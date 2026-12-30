@@ -1,4 +1,5 @@
 #include <stdlib.h>
+#include <math.h>
 
 #include "esp_event.h"
 #include "esp_log.h"
@@ -114,6 +115,8 @@ static void cjson_free_psram(void *ptr)
 
 void app_main(void)
 {
+    GLOBAL_STATE.POWER_MANAGEMENT_MODULE.input_power = NAN;
+    GLOBAL_STATE.POWER_MANAGEMENT_MODULE.input_current = NAN;
     ESP_ERROR_CHECK(heap_caps_register_failed_alloc_callback(heap_alloc_failed_hook));
 
     cJSON_Hooks hooks = {

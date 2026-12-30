@@ -7,6 +7,7 @@
 #include "sdkconfig.h"
 #include "esp_timer.h"
 #include <stdio.h>
+#include <math.h>
 
 static const char * TAG = "ISL68127";
 
@@ -23,10 +24,15 @@ static const char * TAG = "ISL68127";
 #define ISL68127_READ_VIN 0x88
 #define ISL68127_READ_IOUT 0x8C
 #define ISL68127_READ_POUT 0x96
+#define ISL68127_READ_PIN 0x97
+#define ISL68127_READ_IIN 0x89
+#define ISL68127_INPUT_RETRY_US 60000000LL
 #define ISL68127_IC_DEVICE_ID 0xAD
 
 static i2c_master_dev_handle_t isl_dev_handle = NULL;
 static bool isl_ready = false;
+static int64_t isl_input_retry_at[2];
+static bool isl_input_failed[2];
 
 static esp_err_t isl_select_page(void)
 {
@@ -50,6 +56,8 @@ static esp_err_t ISL68127_clear_faults_locked(void)
 static esp_err_t ISL68127_init_locked(void)
 {
     isl_ready = false;
+    isl_input_failed[0] = false;
+    isl_input_failed[1] = false;
     if (isl_dev_handle == NULL) {
         ESP_RETURN_ON_ERROR(i2c_bitaxe_add_device(ISL68127_I2C_ADDR, &isl_dev_handle, TAG), TAG, "Failed to add ISL68127");
     }
@@ -198,6 +206,50 @@ static bool ISL68127_get_pout_w_locked(float * pout_w)
     uint8_t b[2] = {(uint8_t)(raw & 0xFF), (uint8_t)((raw >> 8) & 0xFF)};
     *pout_w = isl68127_decode_pout_w(b);
     return true;
+}
+
+void ISL68127_get_input_telemetry(float * pin_w, float * iin_ma)
+{
+    if (pin_w) *pin_w = NAN;
+    if (iin_ma) *iin_ma = NAN;
+    if (i2c_bitaxe_transaction_begin() != ESP_OK) return;
+
+    if (isl_ready) {
+        int64_t now = esp_timer_get_time();
+        const uint8_t regs[2] = {ISL68127_READ_PIN, ISL68127_READ_IIN};
+        float * outputs[2] = {pin_w, iin_ma};
+        bool page_selected = false;
+        bool page_failed = false;
+        for (int i = 0; i < 2; i++) {
+            if (!outputs[i]) continue;
+            if (isl_input_failed[i] && now < isl_input_retry_at[i]) continue;
+
+            uint8_t raw[2] = {0};
+            esp_err_t err = ESP_FAIL;
+            if (!page_selected && !page_failed) {
+                err = i2c_bitaxe_register_write_byte_optional(isl_dev_handle, ISL68127_PAGE, 0);
+                page_selected = err == ESP_OK;
+                page_failed = !page_selected;
+            }
+            if (page_selected) {
+                err = i2c_bitaxe_register_read_optional(isl_dev_handle, regs[i], raw, sizeof(raw));
+            }
+            if (err != ESP_OK) {
+                /* Unsupported or failing optional commands must not stall the
+                 * power task or flood the log. Retry each field once a minute. */
+                isl_input_failed[i] = true;
+                isl_input_retry_at[i] = esp_timer_get_time() + ISL68127_INPUT_RETRY_US;
+                continue;
+            }
+            isl_input_failed[i] = false;
+            if (i == 0) {
+                isl68127_decode_pin_w(raw, outputs[i]);
+            } else {
+                isl68127_decode_iin_ma(raw, outputs[i]);
+            }
+        }
+    }
+    i2c_bitaxe_transaction_end();
 }
 
 /* Every public regulator operation owns the I2C bus for its complete transaction. */

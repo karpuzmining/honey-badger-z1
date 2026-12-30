@@ -155,6 +155,40 @@ esp_err_t i2c_bitaxe_register_read(i2c_master_dev_handle_t dev_handle, uint8_t r
     return i2c_transfer_with_retries(dev_handle, &reg_addr, 1, read_buf, len);
 }
 
+/* Optional telemetry: one attempt, without retries or per-attempt error logs. */
+static esp_err_t i2c_optional_transfer(i2c_master_dev_handle_t dev_handle,
+                                       const uint8_t * write_buf, size_t write_len,
+                                       uint8_t * read_buf, size_t read_len)
+{
+    if (s_i2c_mutex) {
+        xSemaphoreTakeRecursive(s_i2c_mutex, portMAX_DELAY);
+    }
+    esp_err_t err;
+    if (read_buf && read_len > 0) {
+        err = i2c_master_transmit_receive(dev_handle, write_buf, write_len, read_buf, read_len,
+                                          I2C_MASTER_TIMEOUT_MS);
+    } else {
+        err = i2c_master_transmit(dev_handle, write_buf, write_len, I2C_MASTER_TIMEOUT_MS);
+    }
+    if (s_i2c_mutex) {
+        xSemaphoreGiveRecursive(s_i2c_mutex);
+    }
+    return err;
+}
+
+esp_err_t i2c_bitaxe_register_read_optional(i2c_master_dev_handle_t dev_handle, uint8_t reg_addr,
+                                            uint8_t * read_buf, size_t len)
+{
+    return i2c_optional_transfer(dev_handle, &reg_addr, 1, read_buf, len);
+}
+
+esp_err_t i2c_bitaxe_register_write_byte_optional(i2c_master_dev_handle_t dev_handle, uint8_t reg_addr,
+                                                  uint8_t data)
+{
+    uint8_t write_buf[2] = {reg_addr, data};
+    return i2c_optional_transfer(dev_handle, write_buf, sizeof(write_buf), NULL, 0);
+}
+
 /**
  * @brief Just write a register address to the I2C device
  * 

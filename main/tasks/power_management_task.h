@@ -18,6 +18,8 @@ typedef struct
     float power;
     float current;
     float core_voltage;
+    float input_power;   /* Z1 Mini regulator input power in W; NAN if unavailable */
+    float input_current; /* Z1 Mini regulator input current in mA; NAN if unavailable */
 } PowerManagementModule;
 
 void POWER_MANAGEMENT_init_frequency(GlobalState * GLOBAL_STATE);

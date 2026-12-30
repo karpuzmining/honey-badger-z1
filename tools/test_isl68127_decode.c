@@ -1,5 +1,6 @@
 #include <assert.h>
 #include <stdio.h>
+#include <math.h>
 #include "ISL68127_decode.h"
 #include "z1_power_seq.h"
 
@@ -73,6 +74,54 @@ int main(void)
         assert(isl68127_decode_iout_a(iout) > 24.99f && isl68127_decode_iout_a(iout) < 25.01f);
         assert(isl68127_decode_pout_w(pout) == 45.0f);
         assert(isl68127_decode_iout_a(neg) < -0.09f && isl68127_decode_iout_a(neg) > -0.11f);
+    }
+
+    {
+        const struct {
+            uint8_t raw[2];
+            bool pin_ok, iin_ok;
+            float pin, iin;
+        } input[] = {
+            {{0x00, 0x00}, true, true, 0.0f, 0.0f},
+            {{0x01, 0x00}, true, true, 1.0f, 10.0f},
+            {{0xC0, 0x00}, true, true, 192.0f, 1920.0f},
+            {{0xCC, 0x00}, true, true, 204.0f, 2040.0f},
+            {{0xE3, 0x06}, false, true, 0.0f, 17630.0f},
+            {{0xE8, 0x03}, true, true, 1000.0f, 10000.0f},
+            {{0xE9, 0x03}, false, true, 0.0f, 10010.0f},
+            {{0x10, 0x27}, false, true, 0.0f, 100000.0f},
+            {{0x11, 0x27}, false, false, 0.0f, 0.0f},
+            {{0xFF, 0x7F}, false, false, 0.0f, 0.0f},
+            {{0x00, 0x80}, false, false, 0.0f, 0.0f},
+            {{0xFF, 0xFF}, false, false, 0.0f, 0.0f},
+        };
+        for (size_t i = 0; i < sizeof(input) / sizeof(input[0]); i++) {
+            float pin = -1.0f, iin = -1.0f;
+            assert(isl68127_decode_pin_w(input[i].raw, &pin) == input[i].pin_ok);
+            assert(isl68127_decode_iin_ma(input[i].raw, &iin) == input[i].iin_ok);
+            if (input[i].pin_ok) assert(pin == input[i].pin);
+            else assert(isnan(pin));
+            if (input[i].iin_ok) assert(iin == input[i].iin);
+            else assert(isnan(iin));
+        }
+
+        /* Representative values at 11.576 V input and 161 W output. */
+        const uint8_t pin_raw[2] = {0xCC, 0x00};
+        const uint8_t iin_raw[2] = {0xE3, 0x06}; /* 1763 -> 17.63 A */
+        const uint8_t vin_raw[2] = {0x38, 0x2D}; /* 11576 mV */
+        float pin = 0, iin = 0;
+        assert(isl68127_decode_pin_w(pin_raw, &pin));
+        assert(isl68127_decode_iin_ma(iin_raw, &iin));
+        float vin = isl68127_decode_vin_v(vin_raw);
+        assert(fabsf(vin - 11.576f) < 0.001f);
+        assert(pin >= 161.0f * 1.05f && pin <= 161.0f * 1.30f);
+        assert(fabsf(iin / 1000.0f - pin / vin) < 0.01f);
+
+        float out = 1.0f;
+        assert(!isl68127_decode_pin_w(NULL, &out) && isnan(out));
+        assert(!isl68127_decode_iin_ma(NULL, &out) && isnan(out));
+        assert(!isl68127_decode_pin_w(pin_raw, NULL));
+        assert(!isl68127_decode_iin_ma(iin_raw, NULL));
     }
 
     puts("ISL68127 decode tests passed");

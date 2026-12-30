@@ -1,5 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 #include <assert.h>
+#include <math.h>
 #include <pthread.h>
 #include <sched.h>
 #include <stdatomic.h>
@@ -17,6 +18,11 @@ static atomic_int voltage_writes;
 static int reads[256];
 static int page;
 static uint16_t command;
+static int optional_fail[256];
+static int optional_reads[256];
+static int pin_value = 204;
+static int iin_value = 1763;
+static bool optional_page_fail;
 
 esp_err_t i2c_bitaxe_transaction_begin(void)
 {
@@ -61,6 +67,34 @@ esp_err_t i2c_bitaxe_register_read(i2c_master_dev_handle_t h, uint8_t reg, uint8
     sched_yield();
     return ESP_OK;
 }
+esp_err_t i2c_bitaxe_register_read_optional(i2c_master_dev_handle_t h, uint8_t reg, uint8_t * buf, size_t len)
+{
+    (void)h;
+    assert(depth > 0 && page == 0 && len == 2);
+    assert(reg == 0x97 || reg == 0x89);
+    optional_reads[reg]++;
+    sched_yield();
+    if (optional_fail[reg]) {
+        /* A failed transfer must not expose partial data. */
+        buf[0] = 0x34; buf[1] = 0x00;
+        return ESP_FAIL;
+    }
+    uint16_t v = (uint16_t)(reg == 0x97 ? pin_value : iin_value);
+    buf[0] = (uint8_t)v;
+    buf[1] = (uint8_t)(v >> 8);
+    sched_yield();
+    return ESP_OK;
+}
+
+esp_err_t i2c_bitaxe_register_write_byte_optional(i2c_master_dev_handle_t h, uint8_t reg, uint8_t data)
+{
+    (void)h;
+    assert(depth > 0 && reg == 0 && data == 0);
+    if (optional_page_fail) return ESP_FAIL;
+    page = data;
+    return ESP_OK;
+}
+
 esp_err_t i2c_bitaxe_register_write_addr(i2c_master_dev_handle_t h, uint8_t reg)
 {
     (void)h; (void)reg;
@@ -140,6 +174,62 @@ int main(void)
     assert(reads[0x79] == 1);
     for (int reg = 0x7A; reg <= 0x80; reg++) assert(reads[reg] == 1);
     assert(depth == 0);
+    {
+        float pin = 0, iin = 0;
+        page = 1;
+        ISL68127_get_input_telemetry(&pin, &iin);
+        assert(page == 0 && pin == 204.0f && iin == 17630.0f && depth == 0);
+
+        optional_fail[0x97] = 1;
+        ISL68127_get_input_telemetry(&pin, &iin);
+        assert(isnan(pin) && iin == 17630.0f && depth == 0);
+        int n = optional_reads[0x97];
+        for (int i = 0; i < 9; i++) {
+            ISL68127_get_input_telemetry(&pin, &iin);
+            assert(isnan(pin) && iin == 17630.0f);
+        }
+        assert(optional_reads[0x97] == n);
+        float output = 0;
+        assert(ISL68127_get_pout_w(&output));
+
+        /* The test timer advances six seconds per call. */
+        for (int i = 0; i < 20 && isnan(pin); i++) {
+            optional_fail[0x97] = 0;
+            ISL68127_get_input_telemetry(&pin, &iin);
+        }
+        assert(pin == 204.0f && optional_reads[0x97] == n + 1);
+
+        optional_fail[0x89] = 1;
+        ISL68127_get_input_telemetry(&pin, &iin);
+        assert(pin == 204.0f && isnan(iin) && depth == 0);
+        optional_fail[0x89] = 0;
+
+        assert(ISL68127_init() == ESP_OK);
+        ISL68127_get_input_telemetry(&pin, &iin);
+        assert(pin == 204.0f && iin == 17630.0f);
+
+        pin_value = -1;
+        iin_value = 0x7FFF;
+        ISL68127_get_input_telemetry(&pin, &iin);
+        assert(isnan(pin) && isnan(iin));
+        pin_value = 204;
+        iin_value = 1763;
+
+        atomic_store(&denied, 1);
+        pin = 1; iin = 1;
+        ISL68127_get_input_telemetry(&pin, &iin);
+        assert(isnan(pin) && isnan(iin) && depth == 0);
+        atomic_store(&denied, 0);
+
+        optional_page_fail = true;
+        ISL68127_get_input_telemetry(&pin, &iin);
+        assert(isnan(pin) && isnan(iin) && depth == 0);
+        optional_page_fail = false;
+        assert(ISL68127_init() == ESP_OK);
+        ISL68127_get_input_telemetry(NULL, NULL);
+        assert(depth == 0);
+    }
+
     puts("PASS: ISL68127 serialized transactions and fault reads");
     return 0;
 }

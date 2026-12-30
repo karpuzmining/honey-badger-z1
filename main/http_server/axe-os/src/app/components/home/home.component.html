@@ -125,7 +125,7 @@
       <div class="grid-stack-item-content">
         <div class="card">
           <div class="flex flex-col justify-between">
-            <span class="block text-lg font-medium mb-4">Efficiency</span>
+            <span class="block text-lg font-medium mb-4">Efficiency@if (info.ASICModel === 'BM1746') { <span class="text-sm text-secondary">({{ usesInputPower(info) ? 'input power' : 'output power' }})</span> }</span>
 
             @if (!info.power_fault) {
               <div class="flex items-center justify-between gap-2 mb-4">
@@ -268,10 +268,28 @@
           <h4 class="text-center font-medium">Power</h4>
 
           <div class="mb-4">
-            <h6 class="flex justify-between mb-1">
-              Power<span>{{info.power}} W</span>
-            </h6>
-            <app-progressbar [value]="(info.power / info.maxPower) * 100"></app-progressbar>
+            @if (info.ASICModel === 'BM1746') {
+              <div class="grid grid-cols-2 gap-2">
+                <div>
+                  <h6 class="mb-1">Input power</h6>
+                  <div class="font-medium mb-1">@if (hasInputPowerValue(info)) { {{ info.inputPower | number: '1.0-1' }} W } @else { -- }</div>
+                  <app-progressbar [value]="hasInputPowerValue(info) ? ((info.inputPower ?? 0) / maxPower) * 100 : 0"></app-progressbar>
+                  @if (hasInputCurrentValue(info)) {
+                    <div class="text-xs text-secondary mt-1">Input current: {{ (info.inputCurrent ?? 0) / 1000 | number: '1.2-2' }} A</div>
+                  }
+                </div>
+                <div>
+                  <h6 class="mb-1">Output power</h6>
+                  <div class="font-medium mb-1">{{info.power}} W</div>
+                  <app-progressbar [value]="(info.power / info.maxPower) * 100"></app-progressbar>
+                </div>
+              </div>
+            } @else {
+              <h6 class="flex justify-between mb-1">
+                Power<span>{{info.power}} W</span>
+              </h6>
+              <app-progressbar [value]="(info.power / info.maxPower) * 100"></app-progressbar>
+            }
           </div>
 
           <div class="mb-4">

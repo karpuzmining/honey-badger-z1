@@ -487,6 +487,7 @@ static void update_stats_background_labels(SystemModule * module, PowerManagemen
         .hashrate = module->current_hashrate / 1000.0f,
         .temperature = temp,
         .power = power_management->power,
+        .input_power = GLOBAL_STATE->DEVICE_CONFIG.family.id == Z1MINI ? power_management->input_power : 0.0f,
         .core_mv = power_management->core_voltage,
         .frequency = power_management->actual_frequency,
         .ip = module->ip_addr_str,
@@ -663,10 +664,17 @@ static void screen_update_cb(lv_timer_t * timer)
         }
     }
 
-    if (current_power != power_management->power || current_hashrate != module->current_hashrate) {
+    static float current_input_power;
+    float input_power = 0.0f;
+    if (GLOBAL_STATE->DEVICE_CONFIG.family.id == Z1MINI &&
+        isfinite(power_management->input_power) && power_management->input_power > 0.0f) {
+        input_power = power_management->input_power;
+    }
+    if (current_power != power_management->power || current_hashrate != module->current_hashrate ||
+        current_input_power != input_power) {
         float efficiency = power_management->power / (module->current_hashrate / 1000.0);
         if (GLOBAL_STATE->DEVICE_CONFIG.family.id == Z1MINI) {
-            efficiency = (float)zcash_efficiency_j_per_ksol(power_management->power,
+            efficiency = (float)zcash_efficiency_j_per_ksol(input_power > 0.0f ? input_power : power_management->power,
                 power_management->core_voltage, power_management->current, module->current_hashrate);
         }
         if (efficiency > 0 && module->current_hashrate > 0) {
@@ -677,7 +685,9 @@ static void screen_update_cb(lv_timer_t * timer)
             }
         }
         current_power = power_management->power;
+        current_input_power = input_power;
     }
+
     current_hashrate = module->current_hashrate;
 
     if (current_difficulty != module->best_session_nonce_diff) {

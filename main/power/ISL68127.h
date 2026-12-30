@@ -22,6 +22,8 @@ float ISL68127_get_temperature_c(void);
 bool ISL68127_get_vin_v(float * vin_v);
 bool ISL68127_get_iout_a(float * iout_a);
 bool ISL68127_get_pout_w(float * pout_w);
+/* Optional input telemetry. Unavailable values are returned as NAN. */
+void ISL68127_get_input_telemetry(float * pin_w, float * iin_ma);
 
 esp_err_t ISL68127_read_status_word(uint16_t * status);
 void ISL68127_log_faults(const char * reason);

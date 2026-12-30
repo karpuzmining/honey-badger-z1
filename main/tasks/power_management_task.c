@@ -1,4 +1,5 @@
 #include <string.h>
+#include <math.h>
 #include <stdio.h>
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
@@ -173,8 +174,12 @@ void POWER_MANAGEMENT_task(void * pvParameters)
                  reset == ESP_RST_BROWNOUT ? " (brownout)" : "");
     }
     uint32_t z1_last_status_ms = 0;
+    int64_t z1_last_input_us = 0;
+    bool z1_input_polled = false;
 
     PowerManagementModule * power_management = &GLOBAL_STATE->POWER_MANAGEMENT_MODULE;
+    power_management->input_power = NAN;
+    power_management->input_current = NAN;
     SystemModule * sys_module = &GLOBAL_STATE->SYSTEM_MODULE;
 
     POWER_MANAGEMENT_init_frequency(GLOBAL_STATE);
@@ -203,6 +208,22 @@ void POWER_MANAGEMENT_task(void * pvParameters)
         power_management->voltage = Power_get_input_voltage(GLOBAL_STATE);
         Power_get_output(GLOBAL_STATE, &power_management->power, &power_management->current);
         power_management->core_voltage = VCORE_get_voltage_mv(GLOBAL_STATE);
+
+        if (GLOBAL_STATE->DEVICE_CONFIG.family.id == Z1MINI) {
+            int64_t input_now = esp_timer_get_time();
+            if (!z1_input_polled || input_now - z1_last_input_us >= 1000000LL) {
+                z1_input_polled = true;
+                z1_last_input_us = input_now;
+                float input_power = NAN, input_current = NAN;
+                ISL68127_get_input_telemetry(&input_power, &input_current);
+                /* Zero input power while the output is under load is not a valid reading. */
+                if (input_power == 0.0f && power_management->power >= 20.0f) {
+                    input_power = NAN;
+                }
+                power_management->input_power = input_power;
+                power_management->input_current = input_current;
+            }
+        }
 
         if (GLOBAL_STATE->DEVICE_CONFIG.family.id == Z1MINI) {
             float remote_c = Thermal_get_chip_temp(GLOBAL_STATE);
