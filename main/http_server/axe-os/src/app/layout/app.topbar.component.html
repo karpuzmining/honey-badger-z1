@@ -1,17 +1,16 @@
 <div class="layout-topbar">
   <a routerLink="" class="hb-brand">
-    <img src="assets/hb/hb-badge-v6.png" alt="Honey Badger" class="hb-brand-badge" />
     <div class="hb-brand-text">
       <div class="hb-brand-title">HONEY BADGER</div>
       <div class="hb-brand-tagline">HONEY BADGER Z1 // BM1746 // FLEET MONITOR</div>
     </div>
-    <img src="assets/hb/zcash-logo.svg" alt="Zcash" class="hb-zcash-logo" />
+    <img src="assets/hb/zcash-coin.svg" alt="Zcash" class="hb-zcash-logo" />
   </a>
 
   @if (!isAPMode) {
     <button #menubutton class="bg-transparent border-none p-0 cursor-pointer text-left layout-topbar-button"
       (click)="layoutService.onMenuToggle()">
-      <i class="pi pi-bars text-primary"></i>
+      <i class="pi pi-bars"></i>
     </button>
   }
 
@@ -22,60 +21,61 @@
       appTooltip="Hostname"
     >{{info.hostname}}</span>
     @if (!isAPMode) {
-      <ul class="flex ml-auto items-center list-none p-0 m-0 gap-4 lg:order-2">
-        <li class="hidden md:block"><span class="hb-plate">EMBEDDED &middot; Z1 MINI</span></li>
+      <ul class="hb-top-actions flex ml-auto items-center list-none p-0 m-0 gap-2 lg:order-2">
+        <li class="hb-embedded"><span class="hb-plate">EMBEDDED &middot; Z1 MINI</span></li>
+        <li class="hb-hostname-mobile"><span class="hb-hostname" [attr.title]="info.hostname">{{info.hostname}}</span></li>
         @if (dashboardEdit.editMode$ | async) {
           <li class="hidden md:block">
-            <a class="block py-2 text-main cursor-pointer"
+            <a class="hb-icon-btn cursor-pointer"
               tooltipPosition="bottom"
               appTooltip="Widgets"
               (click)="isWidgetPanelOpen = !isWidgetPanelOpen"
               >
-              <i class="pi pi-list-check text-2xl block"></i>
+              <i class="pi pi-list-check block"></i>
             </a>
           </li>
           <li class="hidden md:block">
-            <a class="block py-2 text-main cursor-pointer"
+            <a class="hb-icon-btn cursor-pointer"
               tooltipPosition="bottom"
               [appTooltip]="layoutService.isWideView() ? 'Standard Width' : 'Wide View'"
               (click)="layoutService.toggleWideView()"
               >
-              <i class="pi text-xl block"
+              <i class="pi block"
               [class]="layoutService.isWideView() ? 'pi-window-minimize' : 'pi-window-maximize'"></i>
             </a>
           </li>
           <li class="hidden md:block">
-            <a class="block py-2 text-main cursor-pointer"
+            <a class="hb-icon-btn cursor-pointer"
               tooltipPosition="bottom"
               appTooltip="Reset Layout"
               (click)="dashboardEdit.requestReset()"
               >
-              <i class="pi pi-replay text-xl block"></i>
+              <i class="pi pi-replay block"></i>
             </a>
           </li>
         }
         <li class="hidden md:block">
-          <a class="block py-2 text-main cursor-pointer"
+          <a class="hb-icon-btn cursor-pointer"
             tooltipPosition="bottom"
             [appTooltip]="(dashboardEdit.editMode$ | async) ? 'Save Layout' : 'Edit Layout'"
             (click)="dashboardEdit.toggleEditMode()"
             >
-            <i class="pi text-xl block"
+            <i class="pi block"
             [class]="(dashboardEdit.editMode$ | async) ? 'pi-save' : 'pi-th-large'"></i>
           </a>
         </li>
         <li>
-          <a class="block py-2 text-main cursor-pointer"
+          <a class="hb-icon-btn cursor-pointer"
             tooltipPosition="bottom"
             appTooltip="Sensitive data {{sensitiveDataHidden ? 'hidden' : 'visible'}}"
             (click)="toggleSensitiveData()"
             >
-            <i class="pi pi-{{sensitiveDataHidden ? 'eye-slash' : 'eye'}} block" style="font-size: 1.4rem;"></i>
+            <i class="pi pi-{{sensitiveDataHidden ? 'eye-slash' : 'eye'}} block"></i>
           </a>
         </li>
         <li>
           <a routerLink="network"
-            class="block py-2 text-main"
+            class="hb-icon-btn hb-icon-blue"
             tooltipPosition="bottom"
             appTooltip="Wi-Fi RSSI: {{info.wifiRSSI}} dBm"
             >
@@ -83,31 +83,31 @@
           </a>
         </li>
         <li>
-          <a class="block py-2 text-main cursor-pointer"
+          <a class="hb-icon-btn cursor-pointer"
             tooltipPosition="bottom"
             [appTooltip]="isMiningPaused ? 'Resume Mining' : 'Pause Mining'"
             (click)="toggleMiningPaused()"
             >
-            <i class="pi text-xl block" [class]="isMiningPaused ? 'pi-play-circle' : 'pi-pause-circle'"></i>
+            <i class="pi block" [class]="isMiningPaused ? 'pi-play-circle' : 'pi-pause-circle'"></i>
           </a>
         </li>
         <li>
-          <a class="block py-2 text-main cursor-pointer"
+          <a class="hb-icon-btn cursor-pointer"
             tooltipPosition="bottom"
             appTooltip="Restart"
             (click)="restart()"
             >
-            <i class="pi pi-refresh text-xl block"></i>
+            <i class="pi pi-refresh block"></i>
           </a>
         </li>
         @if (info.authEnabled === 1) {
           <li>
-            <a class="block py-2 text-main cursor-pointer"
+            <a class="hb-icon-btn cursor-pointer"
               tooltipPosition="bottom"
               [appTooltip]="isUnlocked(info) ? 'Lock / Logout' : 'Locked (click to unlock)'"
               (click)="toggleAuth(info)"
               >
-              <i class="pi text-xl block" [class]="isUnlocked(info) ? 'pi-lock-open' : 'pi-lock'"></i>
+              <i class="pi block" [class]="isUnlocked(info) ? 'pi-lock-open' : 'pi-lock'"></i>
             </a>
           </li>
         }

@@ -28,34 +28,58 @@
     <!-- Hashrate -->
     <div class="grid-stack-item" gs-id="hashrate">
       <div class="grid-stack-item-content">
-        <div class="card">
-          <div class="flex flex-col justify-between" [class.zcash-hashrate-content]="info.ASICModel === 'BM1746'">
-            @if (info.ASICModel === 'BM1746') {
-              <div class="flex items-center justify-between gap-2 mb-4 zcash-hashrate-heading">
-                <span class="block text-lg font-medium">Hashrate</span>
-                @if (info.expectedHashrate > 0) {
-                  <span class="text-xs text-secondary whitespace-nowrap">Expected: {{ info.expectedHashrate | hashSuffix: { zcash: true, fixed: true } }}</span>
-                }
+        <div class="card" [class.hb-hero]="info.ASICModel === 'BM1746'">
+          @if (info.ASICModel === 'BM1746') {
+            <div class="hb-hero-art"><img src="assets/hb/badger.webp" alt="Honey Badger with Zcash coin"></div>
+            <div class="hb-hero-main">
+              <div class="hb-hero-title">
+                <img src="assets/hb/z1-wordmark.webp" alt="Z1 Mini">
+                <span class="hb-run"><i class="hb-dot"></i>{{ info.miningPaused ? 'PAUSED' : (info.z1Ramping ? 'STARTING' : 'RUN') }}</span>
               </div>
-            } @else {
-              <span class="block text-lg font-medium mb-4">Hashrate</span>
-            }
-
-            @if (!info.power_fault) {
-              <div class="flex items-center justify-between gap-2 mb-4 zcash-hashrate-row">
-                @if (info.ASICModel === 'BM1746') {
+              <div class="hb-hash-head">
+                <span class="hb-hash-label">Hashrate</span>
+                <span class="hb-error">Error <b>@if (info.z1Ramping) { -- } @else { {{info.errorPercentage | number: '1.2-2'}}% }</b></span>
+              </div>
+              @if (!info.power_fault) {
+                <div class="hb-hash-row">
                   @if (info.z1Ramping) {
                     <span class="zcash-main-hashrate">Starting...</span>
                   } @else {
                     <span class="zcash-main-hashrate">
-                      <span class="zcash-main-hashrate-number">{{info.hashRate | hashSuffix: { zcash: true, fixed: true, hideUnit: true } }}</span><span class="zcash-main-hashrate-unit">kSol/s</span>
+                      <span class="zcash-main-hashrate-number">{{info.hashRate | hashSuffix: { zcash: true, fixed: true, hideUnit: true } }}</span>
                     </span>
                   }
-                } @else {
+                  <div class="hb-hash-side">
+                    <span class="hb-unit">kSol/s</span>
+                    @if (info.expectedHashrate > 0) {
+                      <span class="hb-expected">Expected<b>{{ info.expectedHashrate | hashSuffix: { zcash: true, fixed: true } }}</b></span>
+                    }
+                  </div>
+                </div>
+                <div class="hb-averages">
+                  @for (i of hashrateAverages; track i.key) {
+                    <div class="hb-avg">
+                      <span>{{i.label}}</span>
+                      <b>@if (info.z1Ramping) { -- } @else { {{ info[i.key] | hashSuffix: { zcash: true, fixed: true } }} }</b>
+                    </div>
+                  }
+                </div>
+                @if (info.hashRatePool !== undefined && info.hashRatePool !== null) {
+                  <div class="hb-pool-credit"><span class="hb-pool-left"><i class="hb-dot"></i>Pool credited</span><b>{{ info.hashRatePool | hashSuffix: { zcash: true, fixed: true } }}</b></div>
+                }
+              } @else {
+                <ng-container *ngTemplateOutlet="powerFault" />
+              }
+            </div>
+          } @else {
+          <div class="flex flex-col justify-between">
+              <span class="block text-lg font-medium mb-4">Hashrate</span>
+
+            @if (!info.power_fault) {
+              <div class="flex items-center justify-between gap-2 mb-4">
                   <span class="font-medium text-2xl whitespace-nowrap">
                     {{info.hashRate | hashSuffix: { zcash: false } }}
                   </span>
-                }
                 <table class="text-sm">
                   <thead>
                     <tr>
@@ -65,7 +89,7 @@
                           tooltip="Hash error percentage as reported by the ASIC. A small amount of errors every few seconds is normal. Frequency changes, agressive overclocking, undervoltage or a bad power supply can significantly increase the error rate."
                         />
                       </th>
-                      @if (info.expectedHashrate && info.ASICModel !== 'BM1746') {
+                      @if (info.expectedHashrate) {
                         <th class="p-0 pl-3 text-secondary font-normal leading-none">
                           Expected
                         </th>
@@ -75,9 +99,9 @@
                   <tbody>
                     <tr>
                       <td class="p-0 text-center leading-none">
-                        @if (info.ASICModel === 'BM1746' && info.z1Ramping) { -- } @else { {{info.errorPercentage | number: '1.2-2'}}% }
+                        {{info.errorPercentage | number: '1.2-2'}}%
                       </td>
-                      @if (info.expectedHashrate && info.ASICModel !== 'BM1746') {
+                      @if (info.expectedHashrate) {
                         <td class="p-0 pl-3 text-center leading-none whitespace-nowrap">
                           {{info.expectedHashrate | hashSuffix: { tickmark: true } }}
                         </td>
@@ -101,21 +125,17 @@
                   <tr>
                     @for (i of hashrateAverages; track i.key) {
                       <td class="p-0 text-center text-primary font-medium">
-                        @if (info.z1Ramping && info.ASICModel === 'BM1746') { -- } @else { {{ info[i.key] | hashSuffix: { zcash: info.ASICModel === 'BM1746' } }} }
+                        {{ info[i.key] | hashSuffix: { zcash: false } }}
                       </td>
                     }
                   </tr>
                 </tbody>
               </table>
-              @if (info.ASICModel === 'BM1746' && info.hashRatePool !== undefined && info.hashRatePool !== null) {
-                <div class="text-xs text-secondary text-center mt-1 zcash-pool-credited">
-                  Pool credited: {{ info.hashRatePool | hashSuffix: { zcash: true, fixed: true } }}
-                </div>
-              }
             } @else {
               <ng-container *ngTemplateOutlet="powerFault" />
             }
           </div>
+          }
         </div>
       </div>
     </div>
@@ -125,38 +145,23 @@
       <div class="grid-stack-item-content">
         <div class="card">
           <div class="flex flex-col justify-between">
-            <span class="block text-lg font-medium mb-4">Efficiency@if (info.ASICModel === 'BM1746') { <span class="text-sm text-secondary">({{ usesInputPower(info) ? 'input power' : 'output power' }})</span> }</span>
+            <span class="block text-lg font-medium mb-4 hb-eff-title">Efficiency@if (info.ASICModel === 'BM1746') { <span class="hb-tag">{{ usesInputPower(info) ? 'Input power' : 'Output power' }}</span> }</span>
 
             @if (!info.power_fault) {
-              <div class="flex items-center justify-between gap-2 mb-4">
+              <div class="hb-eff-main">
                 <span class="font-medium text-2xl whitespace-nowrap">
-                  @if (info.ASICModel === 'BM1746') { {{efficiency > 0 ? (efficiency | number: '1.2-2') + ' J/kSol' : '--'}} } @else { {{efficiency | number: '1.2-2'}} J/Th }
+                  @if (info.ASICModel === 'BM1746') { {{efficiency > 0 ? (efficiency | number: '1.2-2') : '--'}} <small class="hb-unit-small">J/kSol</small> } @else { {{efficiency | number: '1.2-2'}} J/Th }
                 </span>
-                <table class="text-sm">
-                  <thead>
-                    <tr>
-                      <th class="p-0 text-secondary font-normal leading-none">
-                        Expected
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    <tr>
-                      <td class="p-0 text-center leading-none whitespace-nowrap">
-                        @if (info.ASICModel === 'BM1746') { {{expectedEfficiency > 0 ? (expectedEfficiency | number: '1.2-2') + ' J/kSol' : '--'}} } @else { {{expectedEfficiency | number: '1.2-2'}} J/Th }
-                      </td>
-                    </tr>
-                  </tbody>
-                </table>
               </div>
-
-              <div>
-                <span class="text-primary font-medium whitespace-nowrap">
-                  @if (info.ASICModel === 'BM1746') { {{efficiencyAverage > 0 ? (efficiencyAverage | number: '1.2-2') + ' J/kSol' : '--'}} } @else { {{efficiencyAverage | number: '1.2-2'}} J/Th }
-                </span>
-                <span class="text-secondary">
-                  Average
-                </span>
+              <div class="hb-eff-details">
+                <div>
+                  <span class="hb-minor">Expected</span>
+                  <span class="hb-mid">@if (info.ASICModel === 'BM1746') { {{expectedEfficiency > 0 ? (expectedEfficiency | number: '1.2-2') + ' J/kSol' : '--'}} } @else { {{expectedEfficiency | number: '1.2-2'}} J/Th }</span>
+                </div>
+                <div>
+                  <span class="hb-minor">Average</span>
+                  <span class="hb-mid">@if (info.ASICModel === 'BM1746') { {{efficiencyAverage > 0 ? (efficiencyAverage | number: '1.2-2') + ' J/kSol' : '--'}} } @else { {{efficiencyAverage | number: '1.2-2'}} J/Th }</span>
+                </div>
               </div>
             } @else {
               <ng-container *ngTemplateOutlet="powerFault" />
@@ -241,7 +246,8 @@
         @if (!info.power_fault) {
           <div class="card">
             <form [formGroup]="form">
-              <div class="flex flex-nowrap justify-between mb-3">
+              <div class="flex flex-nowrap justify-between items-center gap-3 mb-3 hb-chart-controls">
+                <h2 class="hb-chart-title">Performance History</h2>
                 <app-dropdown
                   formControlName="chartY1Unit"
                   [options]="chartUnitGroups"

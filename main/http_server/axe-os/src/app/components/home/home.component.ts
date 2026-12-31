@@ -19,6 +19,7 @@ import { LayoutService } from 'src/app/layout/service/app.layout.service';
 import { SystemInfo as ISystemInfo, SystemStatistics as ISystemStatistics } from 'src/app/generated/models';
 import { Title } from '@angular/platform-browser';
 import { AppChartComponent } from '../chart/app-chart.component';
+import { Chart } from 'chart.js';
 import { SelectOption } from 'src/app/models/select-option.model';
 import { CHART_LABELS, ChartMetric, ChartUnitGroups, CHART_LABEL_TO_METRIC } from 'src/models/chart-labels';
 import { LocalStorageService } from 'src/app/local-storage.service';
@@ -75,24 +76,63 @@ export interface SparklineAsicRow {
 
 const HOME_CHART_DATA_SOURCES = 'HOME_CHART_DATA_SOURCES';
 const HOME_CHART_HIDDEN_SENSORS = 'HOME_CHART_HIDDEN_SENSORS';
+
+const hbGlowPlugin = {
+  id: 'hbLatestGlow',
+  afterDatasetsDraw(chart: any) {
+    const datasets = chart.data?.datasets ?? [];
+    const index = datasets.findIndex((d: any) => d.hbMain && !d.hidden);
+    if (index < 0 || !chart.isDatasetVisible(index)) return;
+    const meta = chart.getDatasetMeta(index);
+    const points = meta?.data ?? [];
+    let point: any = null;
+    for (let i = points.length - 1; i >= 0; i--) {
+      const raw = datasets[index].data[i];
+      const y = raw && typeof raw === 'object' ? raw.y : raw;
+      if (y !== null && y !== undefined && !points[i].skip) { point = points[i]; break; }
+    }
+    if (!point) return;
+    const ctx = chart.ctx;
+    const radius = chart.width < 500 ? 11 : 14;
+    ctx.save();
+    const glow = ctx.createRadialGradient(point.x, point.y, 0, point.x, point.y, radius);
+    glow.addColorStop(0, 'rgba(248, 4, 33, 0.65)');
+    glow.addColorStop(0.45, 'rgba(248, 4, 33, 0.28)');
+    glow.addColorStop(1, 'rgba(248, 4, 33, 0)');
+    ctx.fillStyle = glow;
+    ctx.beginPath();
+    ctx.arc(point.x, point.y, radius, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(point.x, point.y, chart.width < 500 ? 3.8 : 4.6, 0, Math.PI * 2);
+    ctx.fillStyle = '#FF5270';
+    ctx.fill();
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = '#F80421';
+    ctx.stroke();
+    ctx.restore();
+  }
+};
+Chart.register(hbGlowPlugin);
+
 const DASHBOARD_LAYOUT_KEY = 'DASHBOARD_LAYOUT_V1';
 const HIDDEN_WIDGETS_KEY = 'DASHBOARD_HIDDEN_WIDGETS';
 const DEFAULT_CELL_HEIGHT = 40;
-const DEFAULT_HIDDEN_SENSORS = new Set(['hashrate_1m', 'hashrate_10m', 'hashrate_1h', 'vrTemp', 'none']);
+const DEFAULT_HIDDEN_SENSORS = new Set(['none']);
 
 const WIDGET_DEFAULTS: WidgetDef[] = [
-  { id: 'hashrate',    label: 'Hashrate',            x: 0, y: 0,   w: 3,  h: 5,  minW: 2, minH: 3 },
-  { id: 'efficiency',  label: 'Efficiency',          x: 3, y: 0,   w: 3,  h: 5,  minW: 2, minH: 3 },
-  { id: 'shares',      label: 'Shares',              x: 6, y: 0,   w: 3,  h: 5,  minW: 2, minH: 3 },
-  { id: 'bestdiff',    label: 'Best Difficulty',     x: 9, y: 0,   w: 3,  h: 5,  minW: 2, minH: 3 },
-  { id: 'chart',       label: 'Chart',               x: 0, y: 5,   w: 12, h: 0,  minW: 4, minH: 8 },
-  { id: 'power',       label: 'Power',               x: 0, y: 5,   w: 4,  h: 7,  minW: 2, minH: 3 },
-  { id: 'heat',        label: 'Heat',                x: 4, y: 5,   w: 4,  h: 7,  minW: 2, minH: 3 },
-  { id: 'fan',         label: 'Fan',                 x: 8, y: 5,   w: 4,  h: 7,  minW: 2, minH: 3 },
-  { id: 'pool',        label: 'Pool',                x: 0, y: 12,  w: 4,  h: 6,  minW: 2, minH: 3 },
-  { id: 'blockheader', label: 'Block Header',        x: 4, y: 12,  w: 4,  h: 6,  minW: 2, minH: 3 },
-  { id: 'registers',   label: 'Hashrate Registers',  x: 8, y: 12,  w: 4,  h: 6,  minW: 2, minH: 3 },
-  { id: 'misc',        label: 'Misc',                x: 0, y: 18,  w: 4,  h: 6,  minW: 2, minH: 3 },
+  { id: 'hashrate',    label: 'Hashrate',            x: 0, y: 0,  w: 12, h: 12, minW: 2, minH: 3 },
+  { id: 'efficiency',  label: 'Efficiency',          x: 0, y: 12, w: 3,  h: 6,  minW: 2, minH: 3 },
+  { id: 'shares',      label: 'Shares',              x: 3, y: 12, w: 3,  h: 6,  minW: 2, minH: 3 },
+  { id: 'bestdiff',    label: 'Best Difficulty',     x: 6, y: 12, w: 3,  h: 6,  minW: 2, minH: 3 },
+  { id: 'fan',         label: 'Fan',                 x: 9, y: 12, w: 3,  h: 6,  minW: 2, minH: 3 },
+  { id: 'chart',       label: 'Chart',               x: 0, y: 18, w: 12, h: 0,  minW: 4, minH: 8 },
+  { id: 'power',       label: 'Power',               x: 0, y: 18, w: 4,  h: 14, minW: 2, minH: 3 },
+  { id: 'heat',        label: 'Heat',                x: 4, y: 18, w: 4,  h: 7,  minW: 2, minH: 3 },
+  { id: 'registers',   label: 'Hashrate Registers',  x: 4, y: 25, w: 4,  h: 7,  minW: 2, minH: 3 },
+  { id: 'pool',        label: 'Pool',                x: 8, y: 18, w: 4,  h: 8,  minW: 2, minH: 3 },
+  { id: 'blockheader', label: 'Block Header',        x: 8, y: 26, w: 4,  h: 6,  minW: 2, minH: 3 },
+  { id: 'misc',        label: 'Misc',                x: 0, y: 32, w: 12, h: 3,  minW: 2, minH: 2 },
 ];
 
 @Component({
@@ -576,16 +616,8 @@ export class HomeComponent implements OnInit, OnDestroy {
     const isScatter = group?.type === 'scatter';
 
     const showLine = !isScatter;
-    const fill = isY1 && !isScatter;
-    const pointRadius = isScatter ? 3 : 2;
+    const pointRadius = isScatter ? 3 : 0;
     const borderWidth = isScatter ? 0 : 1;
-
-    const documentStyle = getComputedStyle(document.documentElement);
-    const textColorSecondary = documentStyle.getPropertyValue('--color-text-secondary').trim() || '#808080';
-    const baseColor = isY1
-      ? (documentStyle.getPropertyValue('--color-primary').trim() || '#F80421')
-      : (documentStyle.getPropertyValue('--chart-axis2-color').trim() || textColorSecondary);
-    const mixColor = documentStyle.getPropertyValue('--color-text-main').trim() || '#ffffff';
 
     const entries = labels
       .filter(label => this.isSensorSupported(label, this.latestInfo))
@@ -599,35 +631,68 @@ export class HomeComponent implements OnInit, OnDestroy {
         };
       });
 
-    // Fill one series, not every series in the group: overlapping translucent
-    // fills stack into a solid block. Pick the first *visible* one, so hiding a
-    // series from the legend moves the fill on rather than removing it.
-    const fillIndex = fill ? entries.findIndex(entry => !entry.hidden) : -1;
+    const muted: Record<string, { color: string; dash?: number[] }> = {
+      hashrate_1m: { color: '#668B99', dash: [5, 4] },
+      hashrate_10m: { color: '#96938E' },
+      hashrate_1h: { color: '#666666', dash: [2, 4] },
+      asicTemp: { color: '#4D8496' },
+      asicTemp2: { color: '#7A9BAA', dash: [6, 4] },
+      vrTemp: { color: '#8D78A8', dash: [6, 4] },
+    };
+    const fallbackMuted = ['#668B99', '#96938E', '#666666', '#4D8496', '#8D78A8'];
 
     return entries.map(({ labelKey, label, index, hidden }) => {
-      const borderColor = (index === 0 || isScatter)
-        ? baseColor
-        : `color-mix(in srgb, ${baseColor} ${100 - index * 15}%, ${mixColor} ${index * 15}%)`;
-      const backgroundColor = `color-mix(in srgb, ${borderColor}, transparent 81%)`;
+      const main = isY1 && index === 0 && !isScatter;
+      const style = muted[labelKey] ?? { color: fallbackMuted[index % fallbackMuted.length] };
+      const borderColor = main ? '#F80421' : style.color;
+      const data = this.chartDatasets[labelKey] || (this.chartDatasets[labelKey] = []);
 
       return {
         type: 'line',
         label,
-        data: this.chartDatasets[labelKey] || (this.chartDatasets[labelKey] = []),
-        fill: index === fillIndex,
-        backgroundColor,
+        labelKey,
+        data,
+        fill: main,
+        backgroundColor: main ? (context: any) => this.redAreaGradient(context) : 'transparent',
         borderColor,
-        pointBackgroundColor: borderColor,
+        pointBackgroundColor: main ? '#FF5270' : borderColor,
         pointBorderColor: borderColor,
         tension: 0,
         showLine,
-        pointRadius,
+        pointRadius: main ? (context: any) => this.isLatestPoint(context) ? (context.chart.width < 500 ? 3.8 : 4.6) : 0 : pointRadius,
         pointHoverRadius: 5,
-        borderWidth,
+        pointBorderWidth: main ? 2 : 0,
+        borderWidth: main ? (typeof window !== 'undefined' && window.innerWidth < 500 ? 2.6 : 3.2) : borderWidth,
+        borderDash: main ? undefined : style.dash,
+        borderJoinStyle: 'round',
+        borderCapStyle: 'round',
         yAxisID,
-        hidden
+        hidden,
+        order: main ? 0 : 1,
+        hbMain: main
       };
     });
+  }
+
+  private redAreaGradient(context: any): any {
+    const chart = context.chart;
+    const area = chart.chartArea;
+    if (!area) return 'rgba(248, 4, 33, 0.18)';
+    const gradient = chart.ctx.createLinearGradient(0, area.top, 0, area.bottom);
+    gradient.addColorStop(0, 'rgba(248, 4, 33, 0.46)');
+    gradient.addColorStop(0.55, 'rgba(248, 4, 33, 0.18)');
+    gradient.addColorStop(1, 'rgba(248, 4, 33, 0)');
+    return gradient;
+  }
+
+  private isLatestPoint(context: any): boolean {
+    const data = context.dataset?.data ?? [];
+    for (let i = data.length - 1; i >= 0; i--) {
+      const v = data[i];
+      const y = v && typeof v === 'object' ? v.y : v;
+      if (y !== null && y !== undefined) return i === context.dataIndex;
+    }
+    return false;
   }
 
   /**
@@ -669,12 +734,12 @@ export class HomeComponent implements OnInit, OnDestroy {
 
     // Update chart options
     if (this.chartOptions) {
-      this.chartOptions.scales.x.ticks.color = textColorSecondary;
+      this.chartOptions.scales.x.ticks.color = '#969696';
       this.chartOptions.scales.x.grid.color = surfaceBorder;
-      this.chartOptions.scales.y.ticks.color = primaryColor;
+      this.chartOptions.scales.y.ticks.color = '#969696';
       this.chartOptions.scales.y.grid.color = surfaceBorder;
       // Match each axis to the colour of the series it scales.
-      this.chartOptions.scales.y2.ticks.color = axis2Color;
+      this.chartOptions.scales.y2.ticks.color = '#969696';
       this.chartOptions.scales.y2.grid.color = surfaceBorder;
     }
 
@@ -734,7 +799,26 @@ export class HomeComponent implements OnInit, OnDestroy {
           display: true,
           position: 'top',
           labels: {
-              color: textColorSecondary
+              color: '#A0A0A0',
+              usePointStyle: false,
+              boxWidth: 18,
+              boxHeight: 3,
+              font: { family: 'HB Text', size: 13 },
+              generateLabels: (chart: any) => {
+                const items = Chart.defaults.plugins.legend.labels.generateLabels(chart);
+                return items.map((item: any) => {
+                  const ds = chart.data.datasets[item.datasetIndex] || {};
+                  const main = !!ds.hbMain;
+                  return {
+                    ...item,
+                    fontColor: main ? '#FFFFFF' : '#A0A0A0',
+                    lineWidth: main ? 4 : 1.5,
+                    strokeStyle: ds.borderColor,
+                    fillStyle: ds.borderColor,
+                    lineDash: ds.borderDash || [],
+                  };
+                });
+              }
           },
           onClick: (e: any, legendItem: any, legend: any) => {
             const index = legendItem.datasetIndex;
@@ -790,10 +874,16 @@ export class HomeComponent implements OnInit, OnDestroy {
             }
           },
           ticks: {
-            color: textColorSecondary,
-            autoSkip: false
+            color: '#969696',
+            autoSkip: false,
+            maxRotation: 0,
+            align: 'inner',
+            font: { family: 'HB Text', size: 13 }
           },
           afterBuildTicks: (axis: any) => {
+            // Reference style: only the first and last sample times are labelled.
+            axis.ticks = [{ value: axis.min }, { value: axis.max }];
+            return;
             if (!this.currentInterval) return;
 
             const ticks = [];
@@ -831,26 +921,31 @@ export class HomeComponent implements OnInit, OnDestroy {
             axis.ticks = ticks;
           },
           grid: {
-            color: surfaceBorder,
+            display: false,
             drawBorder: false,
-            display: true
-          }
+            drawTicks: false
+          },
+          border: { display: false }
         },
         y: {
           type: 'linear',
           display: true,
           position: 'left',
           ticks: {
-            color: primaryColor,
+            color: '#969696',
+            maxTicksLimit: 4,
+            font: { family: 'HB Text', size: 13 },
             callback: (value: number) => {
               const y1Dataset = this.chartData?.datasets?.find((d: any) => d.yAxisID === 'y');
               return y1Dataset?.label ? HomeComponent.cbFormatValue(value, y1Dataset.label, {tickmark: true, zcash: this.latestInfo?.ASICModel === 'BM1746'}) : value.toString();
             }
           },
           grid: {
-            color: surfaceBorder,
-            drawBorder: false
+            color: '#222222',
+            drawBorder: false,
+            drawTicks: false
           },
+          border: { display: false },
           suggestedMax: 0
         },
         y2: {
@@ -858,7 +953,9 @@ export class HomeComponent implements OnInit, OnDestroy {
           display: true,
           position: 'right',
           ticks: {
-            color: axis2Color,
+            color: '#969696',
+            maxTicksLimit: 4,
+            font: { family: 'HB Text', size: 13 },
             callback: (value: number) => {
               const y2Dataset = this.chartData?.datasets?.find((d: any) => d.yAxisID === 'y2');
               return y2Dataset?.label ? HomeComponent.cbFormatValue(value, y2Dataset.label, {tickmark: true, zcash: this.latestInfo?.ASICModel === 'BM1746'}) : value.toString();

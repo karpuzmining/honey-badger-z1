@@ -41,7 +41,7 @@ export class AppMenuComponent implements OnInit {
           { label: 'Update', icon: 'pi pi-fw pi-sync', routerLink: ['update'] },
           { separator: true },
 
-          { label: 'Whitepaper', icon: 'pi pi-fw pi-bitcoin', command: () => window.open('/bitcoin.pdf', '_blank') },
+          { label: 'Protocol', icon: 'pi pi-fw pi-file', url: 'https://zips.z.cash/protocol/protocol.pdf', target: '_blank' },
         ]
       }
     ];
