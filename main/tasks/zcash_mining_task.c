@@ -113,7 +113,7 @@ typedef struct {
     bm1746_solution_t sol;
     zcash_dispatched_job_t job;
     bool has_prev_header;
-    uint8_t prev_header140[ZCASH_POW_HEADER_LEN];
+    zcash_dispatched_job_t prev_job;
     uint32_t session_generation;
     uint32_t clean_generation;
 } zcash_queued_solution_t;
@@ -322,7 +322,7 @@ static void enqueue_bm1746_solution(const bm1746_solution_t * sol, void * ctx)
             const zcash_dispatched_job_t * prev_slot = &s->job_ring[prev_id % ZCASH_JOB_RING_SIZE];
             s_rx_item->has_prev_header = prev_slot->valid && prev_slot->asic_job_id == prev_id;
             if (s_rx_item->has_prev_header) {
-                memcpy(s_rx_item->prev_header140, prev_slot->header140, ZCASH_POW_HEADER_LEN);
+                s_rx_item->prev_job = *prev_slot;
             }
             s_rx_item->session_generation = s_pipeline_generation;
             s_rx_item->clean_generation = s->clean_generation;
@@ -379,6 +379,25 @@ void zcash_get_verify_stats(zcash_verify_stats_t * out)
     pthread_mutex_unlock(&s_verify_stats_lock);
 }
 
+/* The previous dispatch remains usable until the pool clears jobs, the session
+ * changes, or its ring entry is replaced by newer work. */
+static bool previous_dispatch_valid(zcash_session_t * s, const zcash_queued_solution_t * item)
+{
+    if (!item->has_prev_header) return false;
+    pthread_mutex_lock(&s_pipeline_lock);
+    const zcash_dispatched_job_t * live =
+        &s->job_ring[item->prev_job.asic_job_id % ZCASH_JOB_RING_SIZE];
+    bool valid = s_pipeline_active &&
+        item->session_generation == s_pipeline_generation &&
+        item->clean_generation == s->clean_generation &&
+        live->valid && live->asic_job_id == item->prev_job.asic_job_id &&
+        memcmp(live->header140, item->prev_job.header140, sizeof(live->header140)) == 0 &&
+        strcmp(live->job.job_id, item->prev_job.job.job_id) == 0 &&
+        strcmp(live->job.ntime_hex, item->prev_job.job.ntime_hex) == 0;
+    pthread_mutex_unlock(&s_pipeline_lock);
+    return valid;
+}
+
 static void process_bm1746_solution(zcash_session_t * s, const zcash_queued_solution_t * item)
 {
     const bm1746_solution_t * sol = &item->sol;
@@ -396,6 +415,7 @@ static void process_bm1746_solution(zcash_session_t * s, const zcash_queued_solu
     bm1746_apply_solution_nonce(header140, sol);
 
     equihash_verify_diag_t diag;
+    bool recovered = false;
     if (!equihash_zcash_verify_solution_diag(header140, sol->solution, &diag)) {
         bool canon_ok = false;
         bool prev_job_ok = false;
@@ -408,7 +428,7 @@ static void process_bm1746_solution(zcash_session_t * s, const zcash_queued_solu
         } else if (diag.reason == EQUIHASH_VERIFY_COLLISION && diag.fail_level == 1u) {
             if (item->has_prev_header) {
                 uint8_t prev_hdr[ZCASH_POW_HEADER_LEN];
-                memcpy(prev_hdr, item->prev_header140, sizeof(prev_hdr));
+                memcpy(prev_hdr, item->prev_job.header140, sizeof(prev_hdr));
                 bm1746_apply_solution_nonce(prev_hdr, sol);
                 prev_job_ok = equihash_zcash_verify_solution(prev_hdr, sol->solution);
             }
@@ -419,19 +439,37 @@ static void process_bm1746_solution(zcash_session_t * s, const zcash_queued_solu
                 subnonce_ok = equihash_zcash_verify_solution(alt_hdr, sol->solution);
             }
         }
-        record_verify_diag(&diag, canon_ok, prev_job_ok, subnonce_ok);
-        s->invalid_solutions++;
-        pthread_mutex_lock(&s_hashrate_lock);
-        zcash_hashrate_solution(s_hashrate, false, 0.0, esp_timer_get_time());
-        pthread_mutex_unlock(&s_hashrate_lock);
-        ESP_LOGW(TAG, "Rejected invalid Equihash (200,9) solution from BM1746 (total=%lu, reason=%s, level=%u, idx=%u, canon=%d, prev=%d, sub=%d)",
-                 (unsigned long)s->invalid_solutions, verify_reason_name(diag.reason),
-                 (unsigned)diag.fail_level, (unsigned)diag.fail_index,
-                 canon_ok ? 1 : 0, prev_job_ok ? 1 : 0, subnonce_ok ? 1 : 0);
-        return;
+        if (prev_job_ok && previous_dispatch_valid(s, item)) {
+            /* The ASIC tagged this solution with the next dispatch. Submit it
+             * with the pool job, header, target and nonce layout it verifies against. */
+            slot = &item->prev_job;
+            memcpy(header140, slot->header140, sizeof(header140));
+            bm1746_apply_solution_nonce(header140, sol);
+            recovered = true;
+            diag.reason = EQUIHASH_VERIFY_OK;
+            record_verify_diag(&diag, false, true, false);
+            pthread_mutex_lock(&s_verify_stats_lock);
+            s_verify_stats.prev_job_recovered++;
+            pthread_mutex_unlock(&s_verify_stats_lock);
+            ESP_LOGD(TAG, "Recovered BM1746 solution for previous ASIC job id=%u",
+                     (unsigned)slot->asic_job_id);
+        } else {
+            record_verify_diag(&diag, canon_ok, prev_job_ok, subnonce_ok);
+            s->invalid_solutions++;
+            pthread_mutex_lock(&s_hashrate_lock);
+            zcash_hashrate_solution(s_hashrate, false, 0.0, esp_timer_get_time());
+            pthread_mutex_unlock(&s_hashrate_lock);
+            ESP_LOGW(TAG, "Rejected invalid Equihash (200,9) solution from BM1746 (total=%lu, reason=%s, level=%u, idx=%u, canon=%d, prev=%d, sub=%d)",
+                     (unsigned long)s->invalid_solutions, verify_reason_name(diag.reason),
+                     (unsigned)diag.fail_level, (unsigned)diag.fail_index,
+                     canon_ok ? 1 : 0, prev_job_ok ? 1 : 0, subnonce_ok ? 1 : 0);
+            return;
+        }
     }
 
-    record_verify_diag(&diag, false, false, false);
+    if (!recovered) {
+        record_verify_diag(&diag, false, false, false);
+    }
     ESP_LOGD(TAG, "BM1746 solution verified (Equihash 200,9, asic job id=%u)", (unsigned)sol->job_id);
 
     uint8_t hash_be[ZCASH_STRATUM_TARGET_LEN];
@@ -452,7 +490,7 @@ static void process_bm1746_solution(zcash_session_t * s, const zcash_queued_solu
     }
 
     pthread_mutex_lock(&s_submission_lock);
-    if (queued_solution_stale(s, item)) {
+    if (queued_solution_stale(s, item) || (recovered && !previous_dispatch_valid(s, item))) {
         pthread_mutex_unlock(&s_submission_lock);
         __atomic_add_fetch(&s->unknown_job_solutions, 1u, __ATOMIC_RELAXED);
         return;
