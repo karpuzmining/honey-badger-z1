@@ -31,6 +31,34 @@ const I80Pins ST7789_I80_PINS = {
     .bk_light = GPIO_NUM_38,
 };
 
+/* Stock Z1 Mini I2C master: SDA GPIO 44, SCL GPIO 43, 100 kHz in the dump. */
+const I2cPins Z1_MINI_I2C_PINS = {
+    .sda = GPIO_NUM_44,
+    .scl = GPIO_NUM_43,
+};
+
+/* Stock TDisplayS3 bring-up uses the same i80 map as the inherited ST7789 table. */
+const I80Pins Z1_MINI_I80_PINS = {
+    .data = { GPIO_NUM_39, GPIO_NUM_40, GPIO_NUM_41, GPIO_NUM_42, GPIO_NUM_45, GPIO_NUM_46, GPIO_NUM_47, GPIO_NUM_48 },
+    .rd = GPIO_NUM_9,
+    .pwr = GPIO_NUM_15,
+    .wr = GPIO_NUM_8,
+    .cs = GPIO_NUM_6,
+    .dc = GPIO_NUM_7,
+    .rst = GPIO_NUM_5,
+    .bk_light = GPIO_NUM_38,
+};
+
+/* Stock W5500 constructor: MOSI 13, MISO 12, SCLK 21, CS 16, RST/INT unused. */
+const EthPins Z1_MINI_ETH_PINS = {
+    .mosi = GPIO_NUM_13,
+    .miso = GPIO_NUM_12,
+    .sclk = GPIO_NUM_21,
+    .cs = GPIO_NUM_16,
+    .rst = GPIO_NUM_NC,
+    .irq = GPIO_NUM_NC,
+};
+
 static inline esp_err_t check_pin(gpio_num_t gpio, const char * name, uint64_t * allocated_pins_mask)
 {
     if (gpio == GPIO_NUM_NC) {
@@ -74,6 +102,15 @@ static esp_err_t device_pins_validate(const DevicePins * pins)
         if (check_pin(pins->i80->rst, "LCD RST", &allocated_pins_mask) != ESP_OK) status = ESP_ERR_INVALID_STATE;
         if (check_pin(pins->i80->pwr, "LCD PWR", &allocated_pins_mask) != ESP_OK) status = ESP_ERR_INVALID_STATE;
         if (check_pin(pins->i80->bk_light, "LCD BK_LIGHT", &allocated_pins_mask) != ESP_OK) status = ESP_ERR_INVALID_STATE;
+    }
+
+    if (pins->eth) {
+        if (check_pin(pins->eth->mosi, "ETH MOSI", &allocated_pins_mask) != ESP_OK) status = ESP_ERR_INVALID_STATE;
+        if (check_pin(pins->eth->miso, "ETH MISO", &allocated_pins_mask) != ESP_OK) status = ESP_ERR_INVALID_STATE;
+        if (check_pin(pins->eth->sclk, "ETH SCLK", &allocated_pins_mask) != ESP_OK) status = ESP_ERR_INVALID_STATE;
+        if (check_pin(pins->eth->cs, "ETH CS", &allocated_pins_mask) != ESP_OK) status = ESP_ERR_INVALID_STATE;
+        if (check_pin(pins->eth->rst, "ETH RST", &allocated_pins_mask) != ESP_OK) status = ESP_ERR_INVALID_STATE;
+        if (check_pin(pins->eth->irq, "ETH IRQ", &allocated_pins_mask) != ESP_OK) status = ESP_ERR_INVALID_STATE;
     }
 
     return status;

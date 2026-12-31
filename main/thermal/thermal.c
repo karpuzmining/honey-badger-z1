@@ -9,6 +9,7 @@
 #include "EMC2103.h"
 #include "EMC2302.h"
 #include "TMP1075.h"
+#include "bm1746.h"
 
 static const char * TAG = "thermal";
 
@@ -50,7 +51,12 @@ esp_err_t Thermal_init(DeviceConfig * DEVICE_CONFIG)
         }
     }
     if (DEVICE_CONFIG->EMC2302) {
-        ESP_RETURN_ON_ERROR(EMC2302_init(), TAG, "Failed to initialise EMC2302");
+        if (DEVICE_CONFIG->pins.i2c == NULL) {
+            ESP_LOGW(TAG, "EMC2302 is present, but I2C pins are unknown; skipping fan controller init");
+        } else {
+            uint8_t emc_addr = (DEVICE_CONFIG->family.id == Z1MINI) ? EMC2302_I2CADDR_Z1MINI : EMC2302_I2CADDR_DEFAULT;
+            ESP_RETURN_ON_ERROR(EMC2302_init_addr(emc_addr), TAG, "Failed to initialise EMC2302");
+        }
     }
     if (DEVICE_CONFIG->TMP1075) {
         ESP_RETURN_ON_ERROR(TMP1075_init(DEVICE_CONFIG->temp_offset), TAG, "Failed to initialise TMP1075");
@@ -69,6 +75,9 @@ esp_err_t Thermal_set_fan_percent(DeviceConfig * DEVICE_CONFIG, float percent)
         return EMC2103_set_fan_speed(percent);
     }
     if (DEVICE_CONFIG->EMC2302) {
+        if (DEVICE_CONFIG->pins.i2c == NULL) {
+            return ESP_OK;
+        }
         return EMC2302_set_fan_speed(percent);
     }
     return ESP_OK;
@@ -83,6 +92,9 @@ uint16_t Thermal_get_fan_speed(DeviceConfig * DEVICE_CONFIG)
         return EMC2103_get_fan_speed();
     }
     if (DEVICE_CONFIG->EMC2302) {
+        if (DEVICE_CONFIG->pins.i2c == NULL) {
+            return 0;
+        }
         return EMC2302_get_fan_speed();
     }
     return 0;
@@ -91,6 +103,9 @@ uint16_t Thermal_get_fan_speed(DeviceConfig * DEVICE_CONFIG)
 uint16_t Thermal_get_fan2_speed(DeviceConfig * DEVICE_CONFIG) 
 {
     if (DEVICE_CONFIG->EMC2302) {
+        if (DEVICE_CONFIG->pins.i2c == NULL) {
+            return 0;
+        }
         return EMC2302_get_fan2_speed();
     }
     return 0;
@@ -115,6 +130,9 @@ float Thermal_get_chip_temp(GlobalState * GLOBAL_STATE)
     if (GLOBAL_STATE->DEVICE_CONFIG.TMP1075) {
         return TMP1075_read_temperature(0);
     }
+    if (GLOBAL_STATE->DEVICE_CONFIG.family.asic.id == BM1746) {
+        return BM1746_get_cached_chip_temp();
+    }
     return -1;
 }
 
@@ -128,6 +146,10 @@ float Thermal_get_chip_temp2(GlobalState * GLOBAL_STATE)
     }
     if (GLOBAL_STATE->DEVICE_CONFIG.TMP1075) {
         return TMP1075_read_temperature(1);
+    }
+    if (GLOBAL_STATE->DEVICE_CONFIG.family.asic.id == BM1746) {
+        /* Board 810 has one BM1746. The TMP451 local sensor is not a second ASIC. */
+        return -1;
     }
     return -1;
 }

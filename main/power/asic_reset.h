@@ -6,5 +6,6 @@
 
 esp_err_t asic_reset(uint32_t low_ms, uint32_t release_ms);
 esp_err_t asic_hold_reset_low(void);
+esp_err_t asic_release_reset_high(void);
 
 #endif /* ASIC_RESET_H_ */

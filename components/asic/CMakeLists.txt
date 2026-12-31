@@ -1,5 +1,8 @@
 idf_component_register(
 SRCS 
+    "bm1746.c"
+    "bm1746_protocol.c"
+    "bm1746_tmp451.c"
     "bm1373.c"
     "bm1370.c"
     "bm1368.c"

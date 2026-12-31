@@ -19,6 +19,7 @@ import { LayoutService } from 'src/app/layout/service/app.layout.service';
 import { SystemInfo as ISystemInfo, SystemStatistics as ISystemStatistics } from 'src/app/generated/models';
 import { Title } from '@angular/platform-browser';
 import { AppChartComponent } from '../chart/app-chart.component';
+import { Chart } from 'chart.js';
 import { SelectOption } from 'src/app/models/select-option.model';
 import { CHART_LABELS, ChartMetric, ChartUnitGroups, CHART_LABEL_TO_METRIC } from 'src/models/chart-labels';
 import { LocalStorageService } from 'src/app/local-storage.service';
@@ -75,24 +76,63 @@ export interface SparklineAsicRow {
 
 const HOME_CHART_DATA_SOURCES = 'HOME_CHART_DATA_SOURCES';
 const HOME_CHART_HIDDEN_SENSORS = 'HOME_CHART_HIDDEN_SENSORS';
+
+const hbGlowPlugin = {
+  id: 'hbLatestGlow',
+  afterDatasetsDraw(chart: any) {
+    const datasets = chart.data?.datasets ?? [];
+    const index = datasets.findIndex((d: any) => d.hbMain && !d.hidden);
+    if (index < 0 || !chart.isDatasetVisible(index)) return;
+    const meta = chart.getDatasetMeta(index);
+    const points = meta?.data ?? [];
+    let point: any = null;
+    for (let i = points.length - 1; i >= 0; i--) {
+      const raw = datasets[index].data[i];
+      const y = raw && typeof raw === 'object' ? raw.y : raw;
+      if (y !== null && y !== undefined && !points[i].skip) { point = points[i]; break; }
+    }
+    if (!point) return;
+    const ctx = chart.ctx;
+    const radius = chart.width < 500 ? 11 : 14;
+    ctx.save();
+    const glow = ctx.createRadialGradient(point.x, point.y, 0, point.x, point.y, radius);
+    glow.addColorStop(0, 'rgba(248, 4, 33, 0.65)');
+    glow.addColorStop(0.45, 'rgba(248, 4, 33, 0.28)');
+    glow.addColorStop(1, 'rgba(248, 4, 33, 0)');
+    ctx.fillStyle = glow;
+    ctx.beginPath();
+    ctx.arc(point.x, point.y, radius, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(point.x, point.y, chart.width < 500 ? 3.8 : 4.6, 0, Math.PI * 2);
+    ctx.fillStyle = '#FF5270';
+    ctx.fill();
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = '#F80421';
+    ctx.stroke();
+    ctx.restore();
+  }
+};
+Chart.register(hbGlowPlugin);
+
 const DASHBOARD_LAYOUT_KEY = 'DASHBOARD_LAYOUT_V1';
 const HIDDEN_WIDGETS_KEY = 'DASHBOARD_HIDDEN_WIDGETS';
 const DEFAULT_CELL_HEIGHT = 40;
-const DEFAULT_HIDDEN_SENSORS = new Set(['hashrate_1m', 'hashrate_10m', 'hashrate_1h', 'vrTemp', 'none']);
+const DEFAULT_HIDDEN_SENSORS = new Set(['none']);
 
 const WIDGET_DEFAULTS: WidgetDef[] = [
-  { id: 'hashrate',    label: 'Hashrate',            x: 0, y: 0,   w: 3,  h: 5,  minW: 2, minH: 3 },
-  { id: 'efficiency',  label: 'Efficiency',          x: 3, y: 0,   w: 3,  h: 5,  minW: 2, minH: 3 },
-  { id: 'shares',      label: 'Shares',              x: 6, y: 0,   w: 3,  h: 5,  minW: 2, minH: 3 },
-  { id: 'bestdiff',    label: 'Best Difficulty',     x: 9, y: 0,   w: 3,  h: 5,  minW: 2, minH: 3 },
-  { id: 'chart',       label: 'Chart',               x: 0, y: 5,   w: 12, h: 0,  minW: 4, minH: 8 },
-  { id: 'power',       label: 'Power',               x: 0, y: 5,   w: 4,  h: 7,  minW: 2, minH: 3 },
-  { id: 'heat',        label: 'Heat',                x: 4, y: 5,   w: 4,  h: 7,  minW: 2, minH: 3 },
-  { id: 'fan',         label: 'Fan',                 x: 8, y: 5,   w: 4,  h: 7,  minW: 2, minH: 3 },
-  { id: 'pool',        label: 'Pool',                x: 0, y: 12,  w: 4,  h: 6,  minW: 2, minH: 3 },
-  { id: 'blockheader', label: 'Block Header',        x: 4, y: 12,  w: 4,  h: 6,  minW: 2, minH: 3 },
-  { id: 'registers',   label: 'Hashrate Registers',  x: 8, y: 12,  w: 4,  h: 6,  minW: 2, minH: 3 },
-  { id: 'misc',        label: 'Misc',                x: 0, y: 18,  w: 4,  h: 6,  minW: 2, minH: 3 },
+  { id: 'hashrate',    label: 'Hashrate',            x: 0, y: 0,  w: 12, h: 12, minW: 2, minH: 3 },
+  { id: 'efficiency',  label: 'Efficiency',          x: 0, y: 12, w: 3,  h: 6,  minW: 2, minH: 3 },
+  { id: 'shares',      label: 'Shares',              x: 3, y: 12, w: 3,  h: 6,  minW: 2, minH: 3 },
+  { id: 'bestdiff',    label: 'Best Difficulty',     x: 6, y: 12, w: 3,  h: 6,  minW: 2, minH: 3 },
+  { id: 'fan',         label: 'Fan',                 x: 9, y: 12, w: 3,  h: 6,  minW: 2, minH: 3 },
+  { id: 'chart',       label: 'Chart',               x: 0, y: 18, w: 12, h: 0,  minW: 4, minH: 8 },
+  { id: 'power',       label: 'Power',               x: 0, y: 18, w: 4,  h: 14, minW: 2, minH: 3 },
+  { id: 'heat',        label: 'Heat',                x: 4, y: 18, w: 4,  h: 7,  minW: 2, minH: 3 },
+  { id: 'registers',   label: 'Hashrate Registers',  x: 4, y: 25, w: 4,  h: 7,  minW: 2, minH: 3 },
+  { id: 'pool',        label: 'Pool',                x: 8, y: 18, w: 4,  h: 8,  minW: 2, minH: 3 },
+  { id: 'blockheader', label: 'Block Header',        x: 8, y: 26, w: 4,  h: 6,  minW: 2, minH: 3 },
+  { id: 'misc',        label: 'Misc',                x: 0, y: 32, w: 12, h: 3,  minW: 2, minH: 2 },
 ];
 
 @Component({
@@ -187,6 +227,10 @@ export class HomeComponent implements OnInit, OnDestroy {
   }
   private grid!: GridStack;
   public editMode = false;
+  public hasCustomLayout = false;
+  private dashboardObserver?: MutationObserver;
+  private dashboardResizeObserver?: ResizeObserver;
+  private dashboardLayoutFrame = 0;
   public widgetDefs = WIDGET_DEFAULTS;
   public hiddenWidgets = new Set<string>();
   private stashedWidgets = new Map<string, HTMLElement>();
@@ -299,7 +343,9 @@ export class HomeComponent implements OnInit, OnDestroy {
         if (this.grid) {
           this.grid.enableMove(mode);
           this.grid.enableResize(mode);
+          setTimeout(() => this.chart?.chart?.resize(), 100);
         }
+        this.cd?.markForCheck();
       });
 
     this.dashboardEditService.resetRequested$
@@ -400,6 +446,9 @@ export class HomeComponent implements OnInit, OnDestroy {
   }
 
   ngOnDestroy() {
+    this.dashboardObserver?.disconnect();
+    this.dashboardResizeObserver?.disconnect();
+    cancelAnimationFrame(this.dashboardLayoutFrame);
     clearTimeout(this.resizeTimer);
     clearTimeout(this.shareAcceptedTimeout);
     clearTimeout(this.shareRejectedTimeout);
@@ -449,6 +498,7 @@ export class HomeComponent implements OnInit, OnDestroy {
     }, this.gridStackEl!.nativeElement);
 
     const savedLayout = this.storageService.getObject(DASHBOARD_LAYOUT_KEY);
+    this.hasCustomLayout = !!savedLayout && this.storageService.getItem('DASHBOARD_CUSTOM_LAYOUT_V2') === '1';
     this.grid.load(savedLayout ?? this.getInitialLayout());
 
     setTimeout(() => this.chart?.chart?.resize(), 100);
@@ -457,6 +507,30 @@ export class HomeComponent implements OnInit, OnDestroy {
       this.saveLayout();
     });
 
+    this.ngZone.runOutsideAngular(() => {
+      const update = () => this.scheduleDashboardLayout();
+      if (typeof ResizeObserver !== 'undefined') {
+        this.dashboardResizeObserver = new ResizeObserver(update);
+      }
+      if (typeof MutationObserver !== 'undefined') {
+        this.dashboardObserver = new MutationObserver(update);
+        this.dashboardObserver.observe(container, { childList: true, subtree: true });
+      }
+      update();
+    });
+
+    const markCustom = () => {
+      if (!this.editMode) return;
+      this.ngZone.run(() => {
+        this.hasCustomLayout = true;
+        this.storageService.setItem('DASHBOARD_CUSTOM_LAYOUT_V2', '1');
+        this.saveLayout();
+        this.cd.markForCheck();
+      });
+    };
+    this.grid.on('dragstop', markCustom);
+    this.grid.on('resizestop', markCustom);
+
     this.grid.on('resizestop', (_event: Event, el: GridItemHTMLElement) => {
       if (el.gridstackNode?.id === 'chart') {
         const isMobile = window.innerWidth < 768;
@@ -464,6 +538,24 @@ export class HomeComponent implements OnInit, OnDestroy {
            el.dataset['desktopH'] = String(el.gridstackNode.h);
         }
         setTimeout(() => this.chart?.chart?.resize(), 100);
+      }
+    });
+  }
+
+  private scheduleDashboardLayout(): void {
+    if (this.dashboardLayoutFrame) return;
+    this.dashboardLayoutFrame = requestAnimationFrame(() => {
+      this.dashboardLayoutFrame = 0;
+      const container = this.gridStackEl?.nativeElement;
+      if (!container) return;
+      this.dashboardResizeObserver?.disconnect();
+      for (const [upperId, lowerId] of [['heat', 'registers'], ['pool', 'blockheader']]) {
+        const upper = container.querySelector(':scope > [gs-id="' + upperId + '"]') as HTMLElement | null;
+        const visible = !!upper && upper.children.length > 0 && upper.getBoundingClientRect().height > 0;
+        if (upper) this.dashboardResizeObserver?.observe(upper);
+        const offset = visible ? (upper!.getBoundingClientRect().height + 18) + 'px' : '0px';
+        const property = '--hb-' + lowerId + '-offset';
+        if (container.style.getPropertyValue(property) !== offset) container.style.setProperty(property, offset);
       }
     });
   }
@@ -478,6 +570,8 @@ export class HomeComponent implements OnInit, OnDestroy {
   }
 
   public resetLayout(): void {
+    this.hasCustomLayout = false;
+    localStorage.removeItem('DASHBOARD_CUSTOM_LAYOUT_V2');
     localStorage.removeItem(DASHBOARD_LAYOUT_KEY);
     localStorage.removeItem(HIDDEN_WIDGETS_KEY);
     this.grid.load(this.getInitialLayout());
@@ -576,16 +670,8 @@ export class HomeComponent implements OnInit, OnDestroy {
     const isScatter = group?.type === 'scatter';
 
     const showLine = !isScatter;
-    const fill = isY1 && !isScatter;
-    const pointRadius = isScatter ? 3 : 2;
+    const pointRadius = isScatter ? 3 : 0;
     const borderWidth = isScatter ? 0 : 1;
-
-    const documentStyle = getComputedStyle(document.documentElement);
-    const textColorSecondary = documentStyle.getPropertyValue('--color-text-secondary').trim() || '#808080';
-    const baseColor = isY1
-      ? (documentStyle.getPropertyValue('--color-primary').trim() || '#F80421')
-      : (documentStyle.getPropertyValue('--chart-axis2-color').trim() || textColorSecondary);
-    const mixColor = documentStyle.getPropertyValue('--color-text-main').trim() || '#ffffff';
 
     const entries = labels
       .filter(label => this.isSensorSupported(label, this.latestInfo))
@@ -599,35 +685,76 @@ export class HomeComponent implements OnInit, OnDestroy {
         };
       });
 
-    // Fill one series, not every series in the group: overlapping translucent
-    // fills stack into a solid block. Pick the first *visible* one, so hiding a
-    // series from the legend moves the fill on rather than removing it.
-    const fillIndex = fill ? entries.findIndex(entry => !entry.hidden) : -1;
+    const muted: Record<string, { color: string; dash?: number[] }> = {
+      hashrate_1m: { color: '#668B99', dash: [5, 4] },
+      hashrate_10m: { color: '#96938E' },
+      hashrate_1h: { color: '#666666', dash: [2, 4] },
+      asicTemp: { color: '#4D8496' },
+      asicTemp2: { color: '#7A9BAA', dash: [6, 4] },
+      vrTemp: { color: '#8D78A8', dash: [6, 4] },
+    };
+    const fallbackMuted = ['#668B99', '#96938E', '#666666', '#4D8496', '#8D78A8'];
 
     return entries.map(({ labelKey, label, index, hidden }) => {
-      const borderColor = (index === 0 || isScatter)
-        ? baseColor
-        : `color-mix(in srgb, ${baseColor} ${100 - index * 15}%, ${mixColor} ${index * 15}%)`;
-      const backgroundColor = `color-mix(in srgb, ${borderColor}, transparent 81%)`;
+      const main = isY1 && index === 0 && !isScatter;
+      const style = muted[labelKey] ?? { color: fallbackMuted[index % fallbackMuted.length] };
+      const borderColor = main ? '#F80421' : style.color;
+      const data = this.chartDatasets[labelKey] || (this.chartDatasets[labelKey] = []);
 
       return {
         type: 'line',
         label,
-        data: this.chartDatasets[labelKey] || (this.chartDatasets[labelKey] = []),
-        fill: index === fillIndex,
-        backgroundColor,
+        labelKey,
+        data,
+        fill: main,
+        backgroundColor: main ? (context: any) => this.redAreaGradient(context) : 'transparent',
         borderColor,
-        pointBackgroundColor: borderColor,
+        pointBackgroundColor: main ? '#FF5270' : borderColor,
         pointBorderColor: borderColor,
         tension: 0,
         showLine,
-        pointRadius,
+        pointRadius: main ? (context: any) => this.isLatestPoint(context) ? (context.chart.width < 500 ? 3.8 : 4.6) : 0 : pointRadius,
         pointHoverRadius: 5,
-        borderWidth,
+        pointBorderWidth: main ? 2 : 0,
+        borderWidth: main ? (typeof window !== 'undefined' && window.innerWidth < 500 ? 2.6 : 3.2) : borderWidth,
+        borderDash: main ? undefined : style.dash,
+        borderJoinStyle: 'round',
+        borderCapStyle: 'round',
         yAxisID,
-        hidden
+        hidden,
+        order: main ? 0 : 1,
+        hbMain: main
       };
     });
+  }
+
+  private redAreaGradient(context: any): any {
+    const chart = context.chart;
+    const area = chart.chartArea;
+    if (!area) return 'rgba(248, 4, 33, 0.18)';
+    let top = area.bottom;
+    try {
+      const meta = chart.getDatasetMeta(context.datasetIndex);
+      for (const point of meta?.data ?? []) {
+        if (!point.skip && Number.isFinite(point.y)) top = Math.min(top, point.y);
+      }
+    } catch (_) {}
+    if (top >= area.bottom) top = area.top;
+    const gradient = chart.ctx.createLinearGradient(0, top, 0, area.bottom);
+    gradient.addColorStop(0, 'rgba(248, 4, 33, 0.46)');
+    gradient.addColorStop(0.55, 'rgba(248, 4, 33, 0.18)');
+    gradient.addColorStop(1, 'rgba(248, 4, 33, 0)');
+    return gradient;
+  }
+
+  private isLatestPoint(context: any): boolean {
+    const data = context.dataset?.data ?? [];
+    for (let i = data.length - 1; i >= 0; i--) {
+      const v = data[i];
+      const y = v && typeof v === 'object' ? v.y : v;
+      if (y !== null && y !== undefined) return i === context.dataIndex;
+    }
+    return false;
   }
 
   /**
@@ -669,12 +796,12 @@ export class HomeComponent implements OnInit, OnDestroy {
 
     // Update chart options
     if (this.chartOptions) {
-      this.chartOptions.scales.x.ticks.color = textColorSecondary;
+      this.chartOptions.scales.x.ticks.color = '#969696';
       this.chartOptions.scales.x.grid.color = surfaceBorder;
-      this.chartOptions.scales.y.ticks.color = primaryColor;
+      this.chartOptions.scales.y.ticks.color = '#969696';
       this.chartOptions.scales.y.grid.color = surfaceBorder;
       // Match each axis to the colour of the series it scales.
-      this.chartOptions.scales.y2.ticks.color = axis2Color;
+      this.chartOptions.scales.y2.ticks.color = '#969696';
       this.chartOptions.scales.y2.grid.color = surfaceBorder;
     }
 
@@ -734,7 +861,26 @@ export class HomeComponent implements OnInit, OnDestroy {
           display: true,
           position: 'top',
           labels: {
-              color: textColorSecondary
+              color: '#A0A0A0',
+              usePointStyle: false,
+              boxWidth: 18,
+              boxHeight: 3,
+              font: { family: 'HB Text', size: 13 },
+              generateLabels: (chart: any) => {
+                const items = Chart.defaults.plugins.legend.labels.generateLabels(chart);
+                return items.map((item: any) => {
+                  const ds = chart.data.datasets[item.datasetIndex] || {};
+                  const main = !!ds.hbMain;
+                  return {
+                    ...item,
+                    fontColor: main ? '#FFFFFF' : '#A0A0A0',
+                    lineWidth: main ? 4 : 1.5,
+                    strokeStyle: ds.borderColor,
+                    fillStyle: ds.borderColor,
+                    lineDash: ds.borderDash || [],
+                  };
+                });
+              }
           },
           onClick: (e: any, legendItem: any, legend: any) => {
             const index = legendItem.datasetIndex;
@@ -761,10 +907,11 @@ export class HomeComponent implements OnInit, OnDestroy {
         tooltip: {
           filter: (tooltipItem: any) => tooltipItem.raw !== null && tooltipItem.raw !== undefined,
           callbacks: {
-            label: function (tooltipItem: any) {
+            label: (tooltipItem: any) => {
               let label = tooltipItem.dataset.label || '';
               if (label) {
-                return label += ': ' + HomeComponent.cbFormatValue(tooltipItem.raw, label);
+                return label += ': ' + HomeComponent.cbFormatValue(tooltipItem.raw, label,
+                  {zcash: this.latestInfo?.ASICModel === 'BM1746'});
               } else {
                 return tooltipItem.raw;
               }
@@ -789,10 +936,25 @@ export class HomeComponent implements OnInit, OnDestroy {
             }
           },
           ticks: {
-            color: textColorSecondary,
-            autoSkip: false
+            color: '#969696',
+            autoSkip: false,
+            maxRotation: 0,
+            align: 'inner',
+            padding: 8,
+            font: { family: 'HB Text', size: 13 },
+            callback: function(this: any, value: any) {
+              const date = new Date(Number(value));
+              if (!Number.isFinite(date.getTime())) return '';
+              const time = date.toLocaleTimeString('en-US', {hour: '2-digit', minute: '2-digit'});
+              if (this.chart?.width < 500) return time;
+              const day = date.toLocaleDateString('en-US', {month: 'short', day: 'numeric'});
+              return day + ', ' + time;
+            }
           },
           afterBuildTicks: (axis: any) => {
+            // Reference style: only the first and last sample times are labelled.
+            axis.ticks = [{ value: axis.min }, { value: axis.max }];
+            return;
             if (!this.currentInterval) return;
 
             const ticks = [];
@@ -830,37 +992,58 @@ export class HomeComponent implements OnInit, OnDestroy {
             axis.ticks = ticks;
           },
           grid: {
-            color: surfaceBorder,
+            display: false,
             drawBorder: false,
-            display: true
-          }
+            drawTicks: false
+          },
+          border: { display: false }
         },
         y: {
           type: 'linear',
           display: true,
           position: 'left',
+          beginAtZero: false,
+          afterDataLimits: (axis: any) => this.fitChartAxis(axis, 'y'),
+          afterBuildTicks: (axis: any) => this.setChartAxisTicks(axis),
           ticks: {
-            color: primaryColor,
-            callback: (value: number) => {
+            color: '#969696',
+            maxTicksLimit: 4,
+            font: { family: 'HB Text', size: 13 },
+            callback: (value: number, index: number) => {
               const y1Dataset = this.chartData?.datasets?.find((d: any) => d.yAxisID === 'y');
-              return y1Dataset?.label ? HomeComponent.cbFormatValue(value, y1Dataset.label, {tickmark: true}) : value.toString();
+              if (this.latestInfo?.ASICModel === 'BM1746') {
+                if (index === 0) return '';
+                return this.formatAxisTick(value, y1Dataset?.label);
+              }
+              return y1Dataset?.label ? HomeComponent.cbFormatValue(value, y1Dataset.label, {tickmark: true, zcash: this.latestInfo?.ASICModel === 'BM1746'}) : value.toString();
             }
           },
           grid: {
-            color: surfaceBorder,
-            drawBorder: false
+            color: '#222222',
+            drawBorder: false,
+            drawTicks: false
           },
+          border: { display: false },
           suggestedMax: 0
         },
         y2: {
           type: 'linear',
           display: true,
           position: 'right',
+          beginAtZero: false,
+          afterDataLimits: (axis: any) => this.fitChartAxis(axis, 'y2'),
+          afterBuildTicks: (axis: any) => this.setChartAxisTicks(axis),
           ticks: {
-            color: axis2Color,
-            callback: (value: number) => {
+            color: '#969696',
+            maxTicksLimit: 4,
+            font: { family: 'HB Text', size: 13 },
+            callback: (value: number, index: number) => {
               const y2Dataset = this.chartData?.datasets?.find((d: any) => d.yAxisID === 'y2');
-              return y2Dataset?.label ? HomeComponent.cbFormatValue(value, y2Dataset.label, {tickmark: true}) : value.toString();
+              if (this.latestInfo?.ASICModel === 'BM1746') {
+                if (index === 0) return '';
+                return this.formatAxisTick(value, y2Dataset?.label);
+              }
+              return y2Dataset?.label ? HomeComponent.cbFormatValue(value, y2Dataset.label, {tickmark: true, zcash: this.latestInfo?.ASICModel === 'BM1746'}) : value.toString();
             }
           },
           grid: {
@@ -873,6 +1056,78 @@ export class HomeComponent implements OnInit, OnDestroy {
     };
 
     this.chartData.labels = this.dataLabel;
+  }
+
+  private fitChartAxis(axis: any, axisId: 'y' | 'y2'): void {
+    if (this.latestInfo?.ASICModel !== 'BM1746') return;
+    const chart = axis.chart;
+    let low = Infinity;
+    let high = -Infinity;
+    (chart.data?.datasets ?? []).forEach((dataset: any, index: number) => {
+      if ((dataset.yAxisID || 'y') !== axisId || dataset.hidden || !chart.isDatasetVisible(index)) return;
+      for (const point of dataset.data ?? []) {
+        const value = point && typeof point === 'object' ? point.y : point;
+        if (typeof value === 'number' && Number.isFinite(value)) {
+          low = Math.min(low, value);
+          high = Math.max(high, value);
+        }
+      }
+    });
+
+    if (!Number.isFinite(low) || !Number.isFinite(high)) {
+      const control = axisId === 'y' ? 'chartY1Unit' : 'chartY2Unit';
+      const unit = this.form?.get(control)?.value;
+      const label = ChartUnitGroups.find(g => g.value === unit)?.labels?.[0];
+      const fallback = this.getSuggestedMaxForLabel(label, this.latestInfo);
+      axis.min = 0;
+      axis.max = Number.isFinite(fallback) && fallback > 0 ? fallback : 1;
+      return;
+    }
+
+    if (high === 0 && low === 0) {
+      const control = axisId === 'y' ? 'chartY1Unit' : 'chartY2Unit';
+      const unit = this.form?.get(control)?.value;
+      const label = ChartUnitGroups.find(g => g.value === unit)?.labels?.[0];
+      const fallback = this.getSuggestedMaxForLabel(label, this.latestInfo);
+      axis.min = 0;
+      axis.max = Number.isFinite(fallback) && fallback > 0 ? fallback : 1;
+      return;
+    }
+
+    // A flat but nonzero reading still needs a visible, stable range.
+    const span = Math.max(high - low, Math.abs(high) * 0.01, Math.abs(low) * 0.01, 0.001);
+    const lower = low - span * 0.25;
+    const upper = high + span * 0.12;
+    const rawStep = span / 4;
+    const magnitude = Math.pow(10, Math.floor(Math.log10(rawStep)));
+    const normalized = rawStep / magnitude;
+    const step = (normalized >= 5 ? 5 : normalized >= 2 ? 2 : 1) * magnitude;
+    const roundedLower = Math.floor((low - span * 0.12) / step) * step;
+    const roundedUpper = Math.ceil((high + span * 0.06) / step) * step;
+    // Prefer readable ticks, but do not add much empty space when doing so.
+    const useLower = roundedLower >= lower - span * 0.15 ? roundedLower : lower;
+    const useUpper = roundedUpper <= upper + span * 0.15 ? roundedUpper : upper;
+    axis.min = low >= 0 ? Math.max(0, useLower) : useLower;
+    axis.max = useUpper > axis.min ? useUpper : axis.min + 1;
+  }
+
+  private setChartAxisTicks(axis: any): void {
+    if (this.latestInfo?.ASICModel !== 'BM1746') return;
+    if (!Number.isFinite(axis.min) || !Number.isFinite(axis.max) || axis.max <= axis.min) return;
+    axis.ticks = [0, 1, 2, 3].map(i => ({ value: axis.min + (axis.max - axis.min) * i / 3 }));
+  }
+
+  private formatAxisTick(value: number, label: string | undefined): string {
+    if (!label) return String(value);
+    const metric = CHART_LABEL_TO_METRIC[label] || (label as ChartMetric);
+    if (metric.startsWith('hashrate')) return (value / 1000).toFixed(1);
+    if (metric === 'asicTemp' || metric === 'asicTemp2' || metric === 'vrTemp') {
+      return Math.abs(value - Math.round(value)) < 0.05 ? Math.round(value).toString() + '°' : value.toFixed(1) + '°';
+    }
+    if (metric !== 'freeHeap') {
+      value = Number(value.toFixed(Math.abs(value) >= 100 ? 0 : 2));
+    }
+    return HomeComponent.cbFormatValue(value, label, {tickmark: true, zcash: true});
   }
 
   private loadPreviousData(clear: boolean = true) {
@@ -935,7 +1190,13 @@ export class HomeComponent implements OnInit, OnDestroy {
             const values: Record<string, number | null> = {};
             allLabels.forEach(labelKey => {
               const labelIdx = stats.labels.indexOf(labelKey);
-              values[labelKey] = labelIdx !== -1 ? element[labelIdx] : null;
+              const value = labelIdx !== -1 ? element[labelIdx] : null;
+              values[labelKey] = value ?? null;
+              if (this.latestInfo?.ASICModel === 'BM1746' &&
+                  (labelKey === 'asicTemp' || labelKey === 'asicTemp2' || labelKey === 'vrTemp') &&
+                  value !== null && value <= 0) {
+                values[labelKey] = null;
+              }
             });
             return {
               timestamp: Date.now() - stats.currentTimestamp + (element[idxTimestamp] ?? 0),
@@ -1011,6 +1272,16 @@ export class HomeComponent implements OnInit, OnDestroy {
         processed.current = processed.current / 1000;
         processed.coreVoltageActual = processed.coreVoltageActual / 1000;
         processed.coreVoltage = processed.coreVoltage / 1000;
+        if (processed.ASICModel === 'BM1746') {
+          const frequency = processed.frequency;
+          processed.expectedHashrate = Number.isFinite(frequency) && frequency > 0
+            ? 55600 * frequency / 850 : 0;
+          if (!processed.nominalVoltage || processed.nominalVoltage <= 0) {
+            processed.nominalVoltage = 12;
+          }
+          processed.voltage = Number(processed.voltage.toFixed(2));
+          processed.coreVoltageActual = Number(processed.coreVoltageActual.toFixed(3));
+        }
         return processed;
       }),
       tap(info => {
@@ -1022,7 +1293,8 @@ export class HomeComponent implements OnInit, OnDestroy {
           this.systemInfoError$.next({ duration: 0, startTime: null });
         }
 
-        this.maxPower = Math.max(info.maxPower || 0, info.power || 0);
+        this.maxPower = Math.max(info.maxPower || 0, info.power || 0,
+          this.usesInputPower(info) ? (info.inputPower ?? 0) : 0);
         this.nominalVoltage = info.nominalVoltage || 5;
         this.maxTemp = Math.max(75, info.temp || 0, info.temp2 || 0, info.temptarget || 0);
         this.maxRpm = Math.max(7000, info.fanrpm || 0, info.fan2rpm || 0);
@@ -1366,7 +1638,7 @@ export class HomeComponent implements OnInit, OnDestroy {
         updateMessage(true, 'FALLBACK_STRATUM', 'info', 'Mining on fallback pool by user preference.');
       }
     }
-    updateMessage(!!(info.poolDifficulty > 0 && info.asicDifficulty && info.poolDifficulty < info.asicDifficulty), 'POOL_DIFFICULTY_LOW', 'warn', `Pool difficulty (${info.poolDifficulty}) is below ASIC difficulty (${info.asicDifficulty}).`);
+    updateMessage(!!(info.ASICModel !== 'BM1746' && info.poolDifficulty > 0 && info.asicDifficulty && info.poolDifficulty < info.asicDifficulty), 'POOL_DIFFICULTY_LOW', 'warn', `Pool difficulty (${info.poolDifficulty}) is below ASIC difficulty (${info.asicDifficulty}).`);
     if (info.coinbaseOutputs && info.coinbaseOutputs.length > 0) {
       let percentage = this.getPayoutPercentage(info);
       const warn = this.activePoolShareWarning;
@@ -1375,12 +1647,37 @@ export class HomeComponent implements OnInit, OnDestroy {
     }
   }
 
+  public hasInputPowerValue(info: ISystemInfo): boolean {
+    return info.ASICModel === 'BM1746' && typeof info.inputPower === 'number' &&
+      Number.isFinite(info.inputPower) && info.inputPower >= 0;
+  }
+
+  public usesInputPower(info: ISystemInfo): boolean {
+    return this.hasInputPowerValue(info) && (info.inputPower ?? 0) > 0;
+  }
+
+  public hasInputCurrentValue(info: ISystemInfo): boolean {
+    return typeof info.inputCurrent === 'number' && Number.isFinite(info.inputCurrent) && info.inputCurrent >= 0;
+  }
+
   private calculateEfficiency(info: ISystemInfo, key: 'hashRate' | 'hashRate_1m' | 'expectedHashrate'): number {
     const hashrate = info[key];
-    if (info.power_fault || hashrate <= 0) {
+    let power = info.power;
+    if (this.usesInputPower(info)) {
+      power = info.inputPower as number;
+    } else if (info.ASICModel === 'BM1746') {
+      // Frontend telemetry converts core voltage to V and output current to A.
+      if (!Number.isFinite(power) || power <= 0) {
+        power = info.coreVoltageActual * info.current;
+      }
+      if (!Number.isFinite(power) || power <= 0) return 0;
+    }
+    if (info.power_fault || !Number.isFinite(hashrate) || hashrate <= 0 ||
+        !Number.isFinite(power) ||
+        (info.ASICModel === 'BM1746' && info.z1Ramping)) {
       return 0;
     }
-    return info.power / (hashrate / 1_000);
+    return power / (hashrate / 1_000);
   }
 
   public getNetworkDifficultyPercentage(info: ISystemInfo): string {
@@ -1465,6 +1762,9 @@ export class HomeComponent implements OnInit, OnDestroy {
     this.chartUnitGroups = ChartUnitGroups.map(group => {
       return {
         ...group,
+        name: this.latestInfo?.ASICModel === 'BM1746'
+          ? (group.value === 'hashrate' ? 'Hashrate (kSol/s)' : group.value === 'current' ? 'Core Current (A)' : group.name)
+          : group.name,
         labels: group.labels.filter(label => this.isSensorSupported(label))
       };
     }).filter(group => group.labels.length > 0 || group.value === 'none');
@@ -1537,8 +1837,9 @@ export class HomeComponent implements OnInit, OnDestroy {
         this.chartOptions.scales.y.min = this.getMinForLabel(y1Label);
         this.chartOptions.scales.y2.min = this.getMinForLabel(y2Label);
 
-        this.chartOptions.scales.y.suggestedMax = this.getSuggestedMaxForLabel(y1Label, currentInfo);
-        this.chartOptions.scales.y2.suggestedMax = this.getSuggestedMaxForLabel(y2Label, currentInfo);
+        const zcash = currentInfo.ASICModel === 'BM1746';
+        this.chartOptions.scales.y.suggestedMax = zcash ? undefined : this.getSuggestedMaxForLabel(y1Label, currentInfo);
+        this.chartOptions.scales.y2.suggestedMax = zcash ? undefined : this.getSuggestedMaxForLabel(y2Label, currentInfo);
 
         this.lastBucket = currentBucket;
       }
@@ -1666,7 +1967,7 @@ export class HomeComponent implements OnInit, OnDestroy {
       case 'hashrate':
       case 'hashrate_1m':
       case 'hashrate_10m':
-      case 'hashrate_1h':      return info.expectedHashrate;
+      case 'hashrate_1h':      return info.ASICModel === 'BM1746' ? Math.max(info.expectedHashrate || 0, 1000) : info.expectedHashrate;
       case 'errorPercentage':  return 1;
       case 'asicTemp':
       case 'asicTemp2':        return this.maxTemp;
@@ -1684,9 +1985,20 @@ export class HomeComponent implements OnInit, OnDestroy {
     }
   }
 
-  static getDataForLabel(label: string | undefined, info: ISystemInfo): number {
+  static getDataForLabel(label: string | undefined, info: ISystemInfo): number | null {
     if (!label) return 0.0;
     const metric = CHART_LABEL_TO_METRIC[label] || (label as ChartMetric);
+    if (info.ASICModel === 'BM1746') {
+      const value = HomeComponent.getRawDataForLabel(metric, info);
+      if (value === undefined || value === null || !Number.isFinite(value)) return null;
+      if ((metric === 'asicTemp' || metric === 'asicTemp2' || metric === 'vrTemp') && value <= 0) return null;
+      if (info.z1Ramping && ['hashrate', 'hashrate_1m', 'hashrate_10m', 'hashrate_1h', 'errorPercentage'].includes(metric)) return null;
+      return value;
+    }
+    return HomeComponent.getRawDataForLabel(metric, info);
+  }
+
+  private static getRawDataForLabel(metric: ChartMetric, info: ISystemInfo): number {
     switch (metric) {
       case 'hashrate':           return info.hashRate;
       case 'hashrate_1m':        return info.hashRate_1m;
@@ -1739,7 +2051,7 @@ export class HomeComponent implements OnInit, OnDestroy {
   }
 
   static cbFormatValue(value: number, datasetLabel: string, args?: any): string {
-    if (value === undefined || value === null) return '';
+    if (value === undefined || value === null || !Number.isFinite(value)) return '';
     const metric = CHART_LABEL_TO_METRIC[datasetLabel] || (datasetLabel as ChartMetric);
     switch (metric) {
       case 'hashrate':

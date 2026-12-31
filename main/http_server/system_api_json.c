@@ -17,6 +17,9 @@
 #include "connect.h"
 #include "hashrate_monitor_task.h"
 #include "statistics_task.h"
+#include "zcash_mining_task.h"
+#include "bm1746.h"
+#include "serial.h"
 #include "asic.h"
 #include "asic_common.h"
 #include "yyjson_utils.h"
@@ -49,6 +52,21 @@ static void system_api_add_telemetry(yyjson_mut_doc *doc, yyjson_mut_val *root, 
 
     // Power Group
     yyjson_mut_obj_add_float(doc, root, "power", g->POWER_MANAGEMENT_MODULE.power);
+    if (g->DEVICE_CONFIG.family.id == Z1MINI) {
+        float input_power = g->POWER_MANAGEMENT_MODULE.input_power;
+        float input_current = g->POWER_MANAGEMENT_MODULE.input_current;
+        if (isfinite(input_power) && (input_power > 0.0f ||
+            (input_power == 0.0f && g->POWER_MANAGEMENT_MODULE.power < 20.0f))) {
+            yyjson_mut_obj_add_float(doc, root, "inputPower", input_power);
+        } else {
+            yyjson_mut_obj_add_null(doc, root, "inputPower");
+        }
+        if (isfinite(input_current) && input_current >= 0.0f) {
+            yyjson_mut_obj_add_float(doc, root, "inputCurrent", input_current);
+        } else {
+            yyjson_mut_obj_add_null(doc, root, "inputCurrent");
+        }
+    }
     yyjson_mut_obj_add_float(doc, root, "voltage", g->POWER_MANAGEMENT_MODULE.voltage);
     yyjson_mut_obj_add_float(doc, root, "current", g->POWER_MANAGEMENT_MODULE.current);
     yyjson_mut_obj_add_float(doc, root, "temp", g->POWER_MANAGEMENT_MODULE.chip_temp_avg);
@@ -71,8 +89,29 @@ static void system_api_add_telemetry(yyjson_mut_doc *doc, yyjson_mut_val *root, 
     yyjson_mut_obj_add_uint(doc, root, "sharesAccepted", session ? session->shares_accepted : 0);
     yyjson_mut_obj_add_uint(doc, root, "sharesRejected", session ? session->shares_rejected : 0);
     yyjson_mut_obj_add_uint(doc, root, "sharesPending", session ? session->shares_pending : 0);
-    yyjson_mut_obj_add_uint(doc, root, "bestDiff", g->SYSTEM_MODULE.best_nonce_diff);
-    yyjson_mut_obj_add_uint(doc, root, "bestSessionDiff", g->SYSTEM_MODULE.best_session_nonce_diff);
+    if (g->DEVICE_CONFIG.family.id == Z1MINI) {
+        zcash_hashrate_values_t v;
+        zcash_hashrate_get_values(&v);
+        bool pool_active = g->ASIC_initalized && BM1746_work_enabled() &&
+                           g->SYSTEM_MODULE.is_connected && !g->SYSTEM_MODULE.mining_paused;
+        yyjson_mut_obj_add_double(doc, root, "hashRatePool", pool_active ? v.pool : 0.0);
+        double efficiency = 0.0;
+        float efficiency_input = g->POWER_MANAGEMENT_MODULE.input_power;
+        bool efficiency_from_input = isfinite(efficiency_input) && efficiency_input > 0.0f;
+        if (pool_active && !g->SYSTEM_MODULE.power_fault) {
+            efficiency = zcash_efficiency_j_per_ksol(efficiency_from_input ? efficiency_input : g->POWER_MANAGEMENT_MODULE.power,
+                g->POWER_MANAGEMENT_MODULE.core_voltage, g->POWER_MANAGEMENT_MODULE.current,
+                g->SYSTEM_MODULE.current_hashrate);
+        }
+        yyjson_mut_obj_add_double(doc, root, "efficiencyJPerKSol", efficiency);
+        yyjson_mut_obj_add_str(doc, root, "efficiencySource", efficiency_from_input ? "input" : "output");
+        double all_time = fmax((double)g->SYSTEM_MODULE.best_nonce_diff, v.best_difficulty);
+        yyjson_mut_obj_add_double(doc, root, "bestDiff", all_time);
+        yyjson_mut_obj_add_double(doc, root, "bestSessionDiff", v.best_difficulty);
+    } else {
+        yyjson_mut_obj_add_uint(doc, root, "bestDiff", g->SYSTEM_MODULE.best_nonce_diff);
+        yyjson_mut_obj_add_uint(doc, root, "bestSessionDiff", g->SYSTEM_MODULE.best_session_nonce_diff);
+    }
     yyjson_mut_obj_add_double(doc, root, "poolDifficulty", session ? session->pool_difficulty : 0.0);
     yyjson_mut_obj_add_uint(doc, root, "asicDifficulty", (uint32_t)(1U << g->SYSTEM_MODULE.current_difficulty_power));
     yyjson_mut_obj_add_float(doc, root, "responseTime", session ? session->response_time : 0.0f);
@@ -102,8 +141,51 @@ static void system_api_add_telemetry(yyjson_mut_doc *doc, yyjson_mut_val *root, 
     yyjson_mut_obj_add_uint(doc, root, "maxAllocHeap", heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
     yyjson_mut_obj_add_uint(doc, root, "uptimeSeconds", g->SYSTEM_MODULE.uptime_seconds);
     yyjson_mut_obj_add_uint(doc, root, "totalUptimeSeconds", SYSTEM_noinit_get_total_uptime_seconds());
-    yyjson_mut_obj_add_double(doc, root, "totalHashes", SYSTEM_noinit_get_total_hashes());
-    yyjson_mut_obj_add_double(doc, root, "totalLog2Work", SYSTEM_noinit_get_total_log2_work());
+    if (g->DEVICE_CONFIG.family.id == Z1MINI) {
+        zcash_hashrate_values_t v;
+        zcash_hashrate_get_values(&v);
+        /* Estimated solutions from verified ASIC results since boot. */
+        yyjson_mut_obj_add_double(doc, root, "totalHashes", v.total_solutions);
+        yyjson_mut_obj_add_double(doc, root, "totalLog2Work",
+                                  v.total_solutions > 0.0 ? log2(v.total_solutions) : 0.0);
+        yyjson_mut_obj_add_str(doc, root, "hashRateUnit", "Sol/s");
+        yyjson_mut_obj_add_bool(doc, root, "z1Ramping",
+                                !g->SYSTEM_MODULE.mining_paused && !BM1746_work_enabled());
+        bm1746_parser_stats_t parser;
+        serial_uart_stats_t uart;
+        zcash_pipeline_stats_t pipe;
+        BM1746_get_parser_stats(&parser, NULL);
+        BM1746_get_uart_stats(&uart);
+        zcash_get_pipeline_stats(&pipe);
+        yyjson_mut_val *rx = yyjson_mut_obj(doc);
+        if (rx != NULL) {
+            yyjson_mut_obj_add_uint(doc, rx, "overflows", (uint64_t)uart.fifo_overflows + uart.buffer_full);
+            yyjson_mut_obj_add_uint(doc, rx, "fifoOverflows", uart.fifo_overflows);
+            yyjson_mut_obj_add_uint(doc, rx, "bufferFull", uart.buffer_full);
+            yyjson_mut_obj_add_uint(doc, rx, "framingErrors", uart.frame_errors);
+            yyjson_mut_obj_add_uint(doc, rx, "parityErrors", uart.parity_errors);
+            yyjson_mut_obj_add_uint(doc, rx, "breaks", uart.breaks);
+            yyjson_mut_obj_add_uint(doc, rx, "readErrors", uart.read_errors);
+            yyjson_mut_obj_add_uint(doc, rx, "discardedBytes", parser.discarded_bytes);
+            yyjson_mut_obj_add_uint(doc, rx, "incompleteSolutions", parser.incomplete_sets);
+            yyjson_mut_obj_add_uint(doc, rx, "crcErrors", (uint64_t)parser.short_crc_err + parser.long_crc_err);
+            yyjson_mut_obj_add_uint(doc, rx, "tagMismatches", parser.tag_mismatches);
+            yyjson_mut_obj_add_uint(doc, rx, "solutionsAssembled", parser.solutions_assembled);
+            yyjson_mut_obj_add_uint(doc, rx, "queueDepth", pipe.queue_depth);
+            yyjson_mut_obj_add_uint(doc, rx, "queueCapacity", pipe.queue_capacity);
+            yyjson_mut_obj_add_uint(doc, rx, "queueDropped", pipe.queue_dropped);
+            yyjson_mut_obj_add_uint(doc, rx, "fifoThreshold", SERIAL_get_rx_fifo_threshold());
+#ifdef CONFIG_UART_ISR_IN_IRAM
+            yyjson_mut_obj_add_bool(doc, rx, "uartIsrInIram", true);
+#else
+            yyjson_mut_obj_add_bool(doc, rx, "uartIsrInIram", false);
+#endif
+            yyjson_mut_obj_add_val(doc, root, "bm1746Rx", rx);
+        }
+    } else {
+        yyjson_mut_obj_add_double(doc, root, "totalHashes", SYSTEM_noinit_get_total_hashes());
+        yyjson_mut_obj_add_double(doc, root, "totalLog2Work", SYSTEM_noinit_get_total_log2_work());
+    }
     yyjson_mut_obj_add_float(doc, root, "cpuUsage", g->SYSTEM_MODULE.cpu_usage);
     yyjson_mut_obj_add_bool(doc, root, "miningPaused", g->SYSTEM_MODULE.mining_paused);
     yyjson_mut_obj_add_int(doc, root, "overheat_mode", g->SYSTEM_MODULE.overheat_mode ? 1 : 0);
@@ -123,7 +205,7 @@ static void system_api_add_telemetry(yyjson_mut_doc *doc, yyjson_mut_val *root, 
             yyjson_mut_obj_add_strcpy(doc, root, "power_fault", fault);
         }
     }
-    if (g->SYSTEM_MODULE.hardware_fault) {
+    if (g->SYSTEM_MODULE.hardware_fault || g->SYSTEM_MODULE.hardware_fault_msg[0] != '\0') {
         yyjson_mut_obj_add_strcpy(doc, root, "hardware_fault", g->SYSTEM_MODULE.hardware_fault_msg);
     }
     if (g->SYSTEM_MODULE.mining_fault) {
@@ -272,7 +354,7 @@ static void system_api_add_config(yyjson_mut_doc *doc, yyjson_mut_val *root, Glo
     yyjson_mut_obj_add_uint(doc, root, "temptarget", nvs_config_get_u16(NVS_CONFIG_TEMP_TARGET));
     yyjson_mut_obj_add_uint(doc, root, "coreVoltage", nvs_config_get_u16(NVS_CONFIG_ASIC_VOLTAGE));
     yyjson_mut_obj_add_float(doc, root, "frequency", nvs_config_get_float(NVS_CONFIG_ASIC_FREQUENCY));
-    yyjson_mut_obj_add_uint(doc, root, "statsFrequency", nvs_config_get_u16(NVS_CONFIG_STATISTICS_FREQUENCY));
+    yyjson_mut_obj_add_uint(doc, root, "statsFrequency", z1_statistics_frequency());
     yyjson_mut_obj_add_uint(doc, root, "statsLimit", MAX_STATISTICS_COUNT);
 
     char *pass = nvs_config_get_string(NVS_CONFIG_AXEOS_PASSWORD);

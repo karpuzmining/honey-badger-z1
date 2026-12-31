@@ -189,3 +189,80 @@ app-chart {
     }
 }
 
+
+.zcash-dashboard {
+    .marked-progress {
+        padding-bottom: 18px;
+    }
+}
+
+.zcash-dashboard {
+    .averages-table {
+        width: 100%;
+        table-layout: fixed;
+
+        td {
+            font-size: 0.75rem;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+    }
+}
+
+@container widget (max-width: 300px) {
+    .zcash-dashboard .averages-table td {
+        font-size: 0.62rem;
+    }
+}
+
+.zcash-main-hashrate {
+    display: inline-flex;
+    align-items: baseline;
+    justify-content: flex-end;
+    flex: 0 1 auto;
+    min-width: 0;
+    gap: 0.2em;
+    font-family: 'Honey Badger Hashrate', sans-serif !important;
+    font-size: 172px !important;
+    font-weight: 700 !important;
+    font-style: italic !important;
+    font-synthesis: none;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: -3px;
+    line-height: 0.88;
+    white-space: nowrap;
+    transform: none;
+}
+
+.zcash-main-hashrate-number {
+    display: inline-block;
+    width: auto;
+    flex: none;
+    text-align: left;
+    padding-right: 0.04em;
+    box-sizing: content-box;
+}
+
+.zcash-main-hashrate-unit {
+    flex: none;
+    font-size: 16px;
+}
+
+.zcash-hashrate-content {
+    .zcash-hashrate-heading {
+        margin-bottom: 0.5rem;
+        flex-wrap: wrap;
+    }
+
+    .zcash-hashrate-row {
+        margin-bottom: 0.5rem;
+    }
+}
+
+@media screen and (max-width: 1200px) {
+    .zcash-main-hashrate { font-size: 112px !important; }
+}
+@media screen and (max-width: 767px) {
+    .zcash-main-hashrate { font-size: 86px !important; letter-spacing: -1px; }
+}

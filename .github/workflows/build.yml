@@ -24,7 +24,9 @@ jobs:
       with:
         esp_idf_version: v6.1
         target: esp32s3
-        command: GITHUB_ACTIONS="true" idf.py build && python tools/test_ca_bundle.py --build-dir build
+        command: |
+          GITHUB_ACTIONS="true" idf.py build && python tools/test_ca_bundle.py --build-dir build
+          GITHUB_ACTIONS="true" bash tools/build_z1_mining.sh
         path: '.'
     - uses: actions/setup-python@v6
       with:
@@ -43,4 +45,14 @@ jobs:
       with:
         name: honey-badger-z1.bin
         path: ./build/honey-badger-z1.bin
-
+    - name: upload Z1 mining-enabled bench build
+      uses: actions/upload-artifact@v4
+      with:
+        name: honey-badger-z1-mining-bench
+        if-no-files-found: error
+        path: |
+          build-z1-mining/honey-badger-z1.bin
+          build-z1-mining/bootloader/bootloader.bin
+          build-z1-mining/partition_table/partition-table.bin
+          build-z1-mining/ota_data_initial.bin
+          build-z1-mining/flasher_args.json

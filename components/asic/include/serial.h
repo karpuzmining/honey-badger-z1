@@ -2,6 +2,21 @@
 #define SERIAL_H_
 
 #include "esp_err.h"
+#include <stddef.h>
+#include <stdint.h>
+
+typedef struct {
+    uint32_t fifo_overflows;
+    uint32_t buffer_full;
+    uint32_t frame_errors;
+    uint32_t parity_errors;
+    uint32_t breaks;
+    uint32_t read_errors;
+} serial_uart_stats_t;
+
+void SERIAL_get_uart_stats(serial_uart_stats_t * out);
+size_t SERIAL_rx_available(void);
+uint8_t SERIAL_get_rx_fifo_threshold(void);
 
 typedef enum
 {

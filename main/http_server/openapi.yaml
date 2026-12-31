@@ -516,19 +516,29 @@ components:
           description: Real-time ASIC frequency in MHz
         hashRate:
           type: number
-          description: Current hashrate in Gh/s
+          description: Current hashrate in Gh/s (Z1 Mini BM1746 reports the 10-minute chip-output average in Sol/s)
+        hashRatePool:
+          type: number
+          description: Z1 Mini pool-credited average over 10 minutes, in Sol/s
         hashRate_1m:
           type: number
-          description: Current hashrate 1m average
+          description: Verified ASIC-solution average over 1 minute for Z1 Mini, in Sol/s
         hashRate_10m:
           type: number
-          description: Current hashrate 10m average
+          description: Verified ASIC-solution average over 10 minutes for Z1 Mini, in Sol/s
         hashRate_1h:
           type: number
-          description: Current hashrate 1h average
+          description: Verified ASIC-solution average over 1 hour for Z1 Mini, in Sol/s
         expectedHashrate:
           type: number
-          description: Expected hashrate at current voltage/frequency settings, in Gh/s
+          description: Expected hashrate at current settings, in Gh/s (Z1 Mini BM1746 reports Sol/s, scaled from 55.6 kSol/s at 850 MHz)
+        efficiencyJPerKSol:
+          type: number
+          description: Z1 Mini efficiency from input power, or output power if input is unavailable, and chip-output hashrate, in J/kSol
+        efficiencySource:
+          type: string
+          enum: [input, output]
+          description: Power measurement used for Z1 Mini efficiencyJPerKSol
         errorPercentage:
           type: number
           description: Hash error percentage
@@ -613,7 +623,15 @@ components:
           description: Current pool difficulty
         power:
           type: number
-          description: Power consumption in watts
+          description: Power consumption in watts (Z1 Mini reports regulator output power)
+        inputPower:
+          type: number
+          nullable: true
+          description: Z1 Mini regulator input power in watts, or null if unavailable
+        inputCurrent:
+          type: number
+          nullable: true
+          description: Z1 Mini regulator input current in milliamps, or null if unavailable
         power_fault:
           type: string
           description: Voltage regulator fault reason, if any
@@ -810,6 +828,12 @@ components:
         miningPaused:
           type: boolean
           description: Whether mining is currently paused
+        z1Ramping:
+          type: boolean
+          description: Z1 Mini is waiting for the startup or recovery ramp before mining
+        hashRateUnit:
+          type: string
+          description: Unit of the reported hashrate values
         statsLimit:
           type: integer
           description: Maximum number of statistics data points

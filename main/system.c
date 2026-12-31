@@ -604,7 +604,9 @@ void SYSTEM_noinit_update(SystemModule * SYSTEM_MODULE)
     noinit_state.total_uptime = total_uptime_at_system_start + SYSTEM_MODULE->uptime_seconds;
     
     // Update cumulative hashes: hashrate (GH/s) × milliseconds × 1e6 = raw hashes
-    uint64_t hashes_done = elapsed_ms * 1e6 * SYSTEM_MODULE->current_hashrate;
+    uint64_t hashes_done = strcmp(CONFIG_DEFAULT_BOARD_VERSION, "810") == 0
+        ? (uint64_t)((double)elapsed_ms / 1000.0 * SYSTEM_MODULE->current_hashrate)
+        : (uint64_t)(elapsed_ms * 1e6 * SYSTEM_MODULE->current_hashrate);
     uint64_t new_low = noinit_state.cumulative_hashes_low + hashes_done;
     if (new_low < noinit_state.cumulative_hashes_low) {
         noinit_state.cumulative_hashes_high++;

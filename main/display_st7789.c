@@ -50,7 +50,7 @@ static void st7789_apply_theme(lv_disp_t * disp)
     lv_style_set_text_font(&st7789_scr_style, &lcd_font_unscii_16);
     lv_style_set_bg_opa(&st7789_scr_style, LV_OPA_COVER);
     lv_style_set_bg_color(&st7789_scr_style, lv_color_black());
-    lv_style_set_text_color(&st7789_scr_style, lv_color_white());
+    lv_style_set_text_color(&st7789_scr_style, lv_color_hex(0x48A2EC));
 
     lv_theme_set_apply_cb(&st7789_theme, st7789_theme_apply);
     lv_display_set_theme(disp, &st7789_theme);
@@ -151,6 +151,8 @@ static esp_err_t st7789_init_panel(GlobalState * GLOBAL_STATE,
     out_disp_cfg->color_format = LV_COLOR_FORMAT_RGB565;
     out_disp_cfg->flags.buff_dma = true;
     out_disp_cfg->flags.buff_spiram = true;
+    /* LVGL blends native RGB565. The panel receives each pixel high byte first. */
+    out_disp_cfg->flags.swap_bytes = true;
 
     return ESP_OK;
 }

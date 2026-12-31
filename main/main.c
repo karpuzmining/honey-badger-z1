@@ -1,9 +1,12 @@
 #include <stdlib.h>
+#include <math.h>
 
 #include "esp_event.h"
 #include "esp_log.h"
 #include "esp_psram.h"
 #include "esp_heap_caps.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/idf_additions.h"
 #include "cJSON.h"
 
 #include "asic_result_task.h"
@@ -15,6 +18,7 @@
 #include "system.h"
 #include "http_server.h"
 #include "stratum_task.h"
+#include "zcash_mining_task.h"
 #include "i2c_bitaxe.h"
 #include "adc.h"
 #include "nvs_config.h"
@@ -24,6 +28,7 @@
 #include "device_config.h"
 #include "connect.h"
 #include "asic_reset.h"
+#include "w5500_probe.h"
 #include "asic_init.h"
 #include "task_monitor.h"
 #include "filesystem.h"
@@ -38,7 +43,7 @@
 
 static GlobalState GLOBAL_STATE;
 
-static const char * TAG = "bitaxe";
+static const char * TAG = "honey-badger-z1";
 
 // SV2 certificate dates are only judged against a clock NTP has set.
 static void on_ntp_sync(struct timeval * tv)
@@ -110,6 +115,8 @@ static void cjson_free_psram(void *ptr)
 
 void app_main(void)
 {
+    GLOBAL_STATE.POWER_MANAGEMENT_MODULE.input_power = NAN;
+    GLOBAL_STATE.POWER_MANAGEMENT_MODULE.input_current = NAN;
     ESP_ERROR_CHECK(heap_caps_register_failed_alloc_callback(heap_alloc_failed_hook));
 
     cJSON_Hooks hooks = {
@@ -124,7 +131,7 @@ void app_main(void)
         ESP_LOGE(TAG, "No PSRAM available on ESP32 device!");
     }
 
-    ESP_LOGI(TAG, "Welcome to the bitaxe - FOSS || GTFO!");
+    ESP_LOGI(TAG, "Honey Badger Z1 starting.");
 
     if (xTaskCreateWithCaps(cpu_monitor_task, "cpu_monitor", 4096, (void *)&GLOBAL_STATE, 1, NULL, MALLOC_CAP_SPIRAM) != pdPASS) {
         ESP_LOGE(TAG, "Error creating cpu monitor task");
@@ -135,15 +142,6 @@ void app_main(void)
     }
 #endif
   
-    // Initialize RST pin to low early to minimize ASIC power consumption
-    ESP_ERROR_CHECK(asic_hold_reset_low());
-    ESP_LOGI(TAG, "RST pin initialized to low");
-
-    // Allow the ASIC reset line to settle before continuing startup.
-    vTaskDelay(100 / portTICK_PERIOD_MS);
-    // Init ADC
-    ADC_init();
-
     // initialize the ESP32 NVS
     if (nvs_config_init() != ESP_OK) {
         ESP_LOGE(TAG, "Failed to init NVS");
@@ -179,6 +177,21 @@ void app_main(void)
         return;
     }
 
+    if (GLOBAL_STATE.DEVICE_CONFIG.family.id == Z1MINI) {
+#ifdef CONFIG_HONEY_BADGER_Z1_ENABLE_MINING
+        ESP_LOGI(TAG, "Board 810 selected. Recovered pins are enabled for I2C, display, and W5500 probe. Mining is enabled.");
+#else
+        ESP_LOGW(TAG, "Board 810 selected. Recovered pins are enabled for I2C, display, and W5500 probe. ASIC reset stays low and mining stays off.");
+#endif
+        ESP_ERROR_CHECK(asic_hold_reset_low());
+    } else {
+        ADC_init();
+        // Initialize RST pin to low to minimize ASIC power consumption
+        ESP_ERROR_CHECK(asic_hold_reset_low());
+        ESP_LOGI(TAG, "RST pin initialized to low");
+        vTaskDelay(100 / portTICK_PERIOD_MS);
+    }
+
     // Init I2C
     if (GLOBAL_STATE.DEVICE_CONFIG.pins.i2c != NULL) {
         ESP_ERROR_CHECK(i2c_bitaxe_init(GLOBAL_STATE.DEVICE_CONFIG.pins.i2c->sda, GLOBAL_STATE.DEVICE_CONFIG.pins.i2c->scl));
@@ -189,6 +202,13 @@ void app_main(void)
 
     // wait for I2C to init
     vTaskDelay(100 / portTICK_PERIOD_MS);
+
+    if (GLOBAL_STATE.DEVICE_CONFIG.pins.eth != NULL) {
+        esp_err_t eth_probe = w5500_probe(GLOBAL_STATE.DEVICE_CONFIG.pins.eth);
+        if (eth_probe != ESP_OK) {
+            ESP_LOGW(TAG, "W5500 probe did not confirm the Ethernet chip: %s", esp_err_to_name(eth_probe));
+        }
+    }
 
     if (self_test_init(&GLOBAL_STATE) != ESP_OK) {
         ESP_LOGE(TAG, "Failed to init self test");
@@ -227,7 +247,14 @@ void app_main(void)
     esp_err_t system_init_ret = SYSTEM_init_peripherals(&GLOBAL_STATE);
     
     if (system_init_ret == ESP_OK) {
-        if (xTaskCreate(POWER_MANAGEMENT_task, "power management", 8192, (void *) &GLOBAL_STATE, 10, NULL) != pdPASS) {
+        BaseType_t power_created;
+        if (GLOBAL_STATE.DEVICE_CONFIG.family.id == Z1MINI) {
+            power_created = xTaskCreatePinnedToCore(POWER_MANAGEMENT_task, "power management", 8192,
+                                                    (void *) &GLOBAL_STATE, 10, NULL, 1);
+        } else {
+            power_created = xTaskCreate(POWER_MANAGEMENT_task, "power management", 8192, (void *) &GLOBAL_STATE, 10, NULL);
+        }
+        if (power_created != pdPASS) {
             ESP_LOGE(TAG, "Error creating power management task");
         }
         if (!GLOBAL_STATE.SELF_TEST_MODULE.is_active) {
@@ -282,12 +309,28 @@ void app_main(void)
 
     if (system_init_ret == ESP_OK) {
         if (asic_initialize(&GLOBAL_STATE, ASIC_INIT_COLD_BOOT, 0) == 0) {
-            if (!GLOBAL_STATE.SELF_TEST_MODULE.is_active) {
+            if (GLOBAL_STATE.DEVICE_CONFIG.family.id == Z1MINI) {
+                ESP_LOGW(TAG, "Z1 Mini mining is disabled; continuing without ASIC jobs");
+            } else if (!GLOBAL_STATE.SELF_TEST_MODULE.is_active) {
                 return;
             }
 
             self_test_show_message(&GLOBAL_STATE, GLOBAL_STATE.SYSTEM_MODULE.asic_status);
             system_init_ret = ESP_FAIL;
+        } else if (GLOBAL_STATE.DEVICE_CONFIG.family.id == Z1MINI) {
+            /* A reboot ends the previous safe-mode episode. Clear a persisted
+             * overheat flag so the screen and fan do not stay in overheat state. */
+            if (nvs_config_get_bool(NVS_CONFIG_OVERHEAT_MODE)) {
+                ESP_LOGW(TAG, "Clearing persisted overheat mode from the previous run");
+                nvs_config_set_bool(NVS_CONFIG_OVERHEAT_MODE, false);
+                GLOBAL_STATE.SYSTEM_MODULE.overheat_mode = false;
+            }
+            if (xTaskCreatePinnedToCoreWithCaps(zcash_mining_task, "zcash_miner", 16384, (void *) &GLOBAL_STATE, 16, NULL, 1, MALLOC_CAP_SPIRAM) != pdPASS) {
+                ESP_LOGE(TAG, "Error creating zcash miner task");
+            }
+            if (xTaskCreateWithCaps(statistics_task, "statistics", 8192, (void *) &GLOBAL_STATE, 3, NULL, MALLOC_CAP_SPIRAM) != pdPASS) {
+                ESP_LOGE(TAG, "Error creating statistics task");
+            }
         } else {
             if (xTaskCreate(create_jobs_task, "stratum miner", 8192, (void *) &GLOBAL_STATE, 20, &GLOBAL_STATE.create_jobs_task_handle) != pdPASS) {
                 ESP_LOGE(TAG, "Error creating stratum miner task");
@@ -312,8 +355,10 @@ void app_main(void)
                 log_sntp_status();
             }
         }
-        if (xTaskCreateWithCaps(stratum_task, "stratum", 16384, (void *) &GLOBAL_STATE, 16, NULL, MALLOC_CAP_SPIRAM) != pdPASS) {
-            ESP_LOGE(TAG, "Error creating stratum task");
+        if (GLOBAL_STATE.DEVICE_CONFIG.family.id != Z1MINI) {
+            if (xTaskCreateWithCaps(stratum_task, "stratum", 16384, (void *) &GLOBAL_STATE, 16, NULL, MALLOC_CAP_SPIRAM) != pdPASS) {
+                ESP_LOGE(TAG, "Error creating stratum task");
+            }
         }
     }
 

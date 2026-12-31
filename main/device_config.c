@@ -1,5 +1,6 @@
 #include <string.h>
 #include "device_config.h"
+#include "sdkconfig.h"
 #include "nvs_config.h"
 #include "global_state.h"
 #include "esp_log.h"
@@ -30,6 +31,13 @@ esp_err_t device_config_init(GlobalState * GLOBAL_STATE)
             ESP_LOGI(TAG, "Device Model: %s", GLOBAL_STATE->DEVICE_CONFIG.family.name);
             ESP_LOGI(TAG, "Board Version: %s", GLOBAL_STATE->DEVICE_CONFIG.board_version);
             ESP_LOGI(TAG, "ASIC: %dx %s (%d cores)", GLOBAL_STATE->DEVICE_CONFIG.family.asic_count, GLOBAL_STATE->DEVICE_CONFIG.family.asic.name, GLOBAL_STATE->DEVICE_CONFIG.family.asic.core_count);
+            if (GLOBAL_STATE->DEVICE_CONFIG.family.id == Z1MINI) {
+#ifdef CONFIG_HONEY_BADGER_Z1_ENABLE_MINING
+                ESP_LOGI(TAG, "Board 810 uses dump-recovered pins.");
+#else
+                ESP_LOGW(TAG, "Board 810 uses dump-recovered pins. This image is not ready to flash.");
+#endif
+            }
 
             found_default = true;
             break;
@@ -116,7 +124,10 @@ esp_err_t device_config_init(GlobalState * GLOBAL_STATE)
         GLOBAL_STATE->DEVICE_CONFIG.power_consumption_target = nvs_config_get_u16(NVS_CONFIG_POWER_CONSUMPTION_TARGET);
     }
     if (nvs_config_has_key(NVS_CONFIG_NOMINAL_VOLTAGE)) {
-        GLOBAL_STATE->DEVICE_CONFIG.family.nominal_voltage = nvs_config_get_u16(NVS_CONFIG_NOMINAL_VOLTAGE);
+        uint16_t nominal = nvs_config_get_u16(NVS_CONFIG_NOMINAL_VOLTAGE);
+        if (nominal > 0 || GLOBAL_STATE->DEVICE_CONFIG.family.id != Z1MINI) {
+            GLOBAL_STATE->DEVICE_CONFIG.family.nominal_voltage = nominal;
+        }
     }
 
     free(board_version);

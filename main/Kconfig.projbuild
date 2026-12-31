@@ -60,17 +60,35 @@ menu "Bitaxe Configuration"
     
     config ASIC_VOLTAGE
         int "ASIC Core Voltage (mV)"
-        range 1000 1800
+        range 700 1800
+        default 880 if DEFAULT_BOARD_VERSION = "810"
         default 1400
         help
             The core voltage to set the ASIC to. 1200 for BM1366 or 1400 for BM1397 is typical.
 
     config ASIC_FREQUENCY
         int "ASIC Hash Frequency (MHz)"
-        range 50 800
+        range 50 1000
+        default 850 if DEFAULT_BOARD_VERSION = "810"
         default 250
         help
             The BM1397 hash frequency
+
+    config DEFAULT_BOARD_VERSION
+        string "Default board version when NVS boardversion is unset"
+        default "000"
+        help
+            Fallback board version string used when NVS has no boardversion key.
+            Set to "810" in sdkconfig.defaults for Honey Badger Z1 builds so a
+            fresh flash selects Z1MINI without changing Bitaxe NVS defaults.
+
+    config HONEY_BADGER_Z1_ENABLE_MINING
+        bool "Enable experimental BM1746 Equihash init and framing on Z1 Mini"
+        default n
+        help
+            Enables BM1746 fast-baud switching (3,125,000), PLL programming,
+            and 146-byte Equihash work packet transmission on board 810.
+            Keep disabled until core-voltage sequencing is verified on hardware.
 endmenu
 
 menu "Stratum Configuration"

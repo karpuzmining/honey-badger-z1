@@ -1,5 +1,9 @@
 #include <string.h>
 #include "esp_err.h"
+#include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "lvgl__lvgl/src/display/lv_display_private.h"
 #include "esp_log.h"
 #include "esp_check.h"
 #include "lvgl.h"
@@ -14,6 +18,8 @@
 
 static const char * TAG = "display";
 static const char * LVGL_TAG = "lvgl";
+#define Z1_DISPLAY_CORE 0
+#define Z1_DISPLAY_PRIORITY 1
 
 static const DisplayDriver * active_driver = NULL;
 static esp_lcd_panel_handle_t active_panel = NULL;
@@ -103,12 +109,44 @@ static esp_err_t display_init_headless(GlobalState * state)
     return ESP_OK;
 }
 
+/* LVGL spins in a busy loop by default while the LCD transfers pixels.
+ * Sleep instead so the idle task on the display core can run. */
+static void display_flush_wait(lv_display_t * disp)
+{
+    int64_t started = esp_timer_get_time();
+    bool warned = false;
+    while (disp->flushing) {
+        vTaskDelay(1);
+        if (!warned && esp_timer_get_time() - started >= 1000000LL) {
+            warned = true;
+            ESP_LOGW(TAG, "Display flush has taken more than 1 second");
+        }
+    }
+}
+
+static void display_yield_cb(lv_event_t * e)
+{
+    (void)e;
+    static int64_t last_yield_us = 0;
+    int64_t now = esp_timer_get_time();
+    if (now - last_yield_us >= 50000LL) {
+        vTaskDelay(1);
+        last_yield_us = esp_timer_get_time();
+    }
+}
+
 esp_err_t display_init(GlobalState * GLOBAL_STATE)
 {
     ESP_RETURN_ON_ERROR(read_display_config(GLOBAL_STATE), TAG, "Failed to read display config");
 
     lvgl_port_cfg_t lvgl_cfg = ESP_LVGL_PORT_INIT_CONFIG();
     lvgl_cfg.task_stack_caps = MALLOC_CAP_SPIRAM;
+    if (GLOBAL_STATE->DEVICE_CONFIG.family.id == Z1MINI) {
+        /* Mining runs on core 1. Keep rendering on core 0 at low priority. */
+        lvgl_cfg.task_priority = Z1_DISPLAY_PRIORITY;
+        lvgl_cfg.task_affinity = Z1_DISPLAY_CORE;
+        lvgl_cfg.timer_period_ms = 10;
+    }
 
     ESP_LOGI(TAG, "Initialize LVGL");
     ESP_RETURN_ON_ERROR(lvgl_port_init(&lvgl_cfg), TAG, "LVGL init failed");
@@ -142,6 +180,10 @@ esp_err_t display_init(GlobalState * GLOBAL_STATE)
     if (!disp) {
         ESP_LOGW(TAG, "lvgl_port_add_disp failed; using virtual display (NONE)");
     } else {
+        if (GLOBAL_STATE->DEVICE_CONFIG.family.id == Z1MINI && active_driver == &display_st7789_driver) {
+            lv_display_set_flush_wait_cb(disp, display_flush_wait);
+            lv_display_add_event_cb(disp, display_yield_cb, LV_EVENT_FLUSH_FINISH, NULL);
+        }
         display_apply_nvs_rotation(disp);
         if (active_driver->apply_theme) {
             active_driver->apply_theme(disp);

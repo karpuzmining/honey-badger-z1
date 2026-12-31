@@ -7,6 +7,17 @@ describe('HashSuffixPipe', () => {
     pipe = new HashSuffixPipe();
   });
 
+  it('uses fixed kSol/s formatting for the Z1 Mini main card', () => {
+    const values: [number, string][] = [
+      [0, '0.00 kSol/s'], [9870, '9.87 kSol/s'], [38210, '38.21 kSol/s'],
+      [55560, '55.56 kSol/s'], [99990, '99.99 kSol/s'],
+      [99999, '100.0 kSol/s'], [123400, '123.4 kSol/s']
+    ];
+    for (const [value, expected] of values) {
+      expect(pipe.transform(value, { zcash: true, fixed: true })).toBe(expected);
+    }
+  });
+
   it('create an instance', () => {
     expect(pipe).toBeTruthy();
   });

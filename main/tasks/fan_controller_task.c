@@ -123,10 +123,17 @@ void FAN_CONTROLLER_task(void * pvParameters)
                         ESP_LOGI(TAG, "Temp: %.1f°C, SetPoint: %.1f°C, Output: %.1f%%", pid_input, pid_setPoint, pid_output);
                     }
                 } else {
-                    update_fan_speed(GLOBAL_STATE, 70.0f, "Startup");
+                    update_fan_speed(GLOBAL_STATE,
+                                     GLOBAL_STATE->DEVICE_CONFIG.family.id == Z1MINI ? 100.0f : 70.0f,
+                                     "Startup");
                 }
             } else { // Manual fan speed
                 uint16_t fan_perc_target = nvs_config_get_u16(NVS_CONFIG_MANUAL_FAN_SPEED);
+                if (GLOBAL_STATE->DEVICE_CONFIG.family.id == Z1MINI &&
+                    power_management->chip_temp_avg <= 0 &&
+                    fan_perc_target < 70u) {
+                    fan_perc_target = 70u;
+                }
                 update_fan_speed(GLOBAL_STATE, (float)fan_perc_target, "Manual");
             }
         }

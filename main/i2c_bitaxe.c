@@ -6,8 +6,7 @@
 #include "driver/i2c_master.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
-
-#define I2C_MASTER_FREQ_HZ 100000
+#include "freertos/semphr.h"
 
 #define I2C_MASTER_NUM 0
 #define I2C_MASTER_TIMEOUT_MS 500
@@ -37,7 +36,7 @@ static esp_err_t i2c_transfer_with_retries(i2c_master_dev_handle_t dev_handle,
 
     for (int i = 0; i < I2C_RETRY_COUNT; i++) {
         if (s_i2c_mutex) {
-            xSemaphoreTake(s_i2c_mutex, portMAX_DELAY);
+            xSemaphoreTakeRecursive(s_i2c_mutex, portMAX_DELAY);
         }
 
         if (read_buf && read_len > 0) {
@@ -47,7 +46,7 @@ static esp_err_t i2c_transfer_with_retries(i2c_master_dev_handle_t dev_handle,
         }
 
         if (s_i2c_mutex) {
-            xSemaphoreGive(s_i2c_mutex);
+            xSemaphoreGiveRecursive(s_i2c_mutex);
         }
 
         if (err == ESP_OK) {
@@ -74,7 +73,7 @@ static esp_err_t i2c_transfer_with_retries(i2c_master_dev_handle_t dev_handle,
 esp_err_t i2c_bitaxe_init(gpio_num_t sda_gpio, gpio_num_t scl_gpio)
 {
     if (!s_i2c_mutex) {
-        s_i2c_mutex = xSemaphoreCreateMutex();
+        s_i2c_mutex = xSemaphoreCreateRecursiveMutex();
     }
 
     i2c_master_bus_config_t i2c_bus_config = {
@@ -120,6 +119,24 @@ esp_err_t i2c_bitaxe_add_device(uint8_t device_address, i2c_master_dev_handle_t 
     return ESP_OK;
 }
 
+/* Hold the shared bus across PAGE selection and the following PMBus command.
+ * The underlying transfers take the same recursive mutex. */
+esp_err_t i2c_bitaxe_transaction_begin(void)
+{
+    if (s_i2c_mutex == NULL) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (xSemaphoreTakeRecursive(s_i2c_mutex, pdMS_TO_TICKS(2000)) != pdTRUE) {
+        return ESP_ERR_TIMEOUT;
+    }
+    return ESP_OK;
+}
+
+void i2c_bitaxe_transaction_end(void)
+{
+    xSemaphoreGiveRecursive(s_i2c_mutex);
+}
+
 esp_err_t i2c_bitaxe_get_master_bus_handle(i2c_master_bus_handle_t * dev_handle)
 {
     *dev_handle = i2c_bus_handle;
@@ -136,6 +153,40 @@ esp_err_t i2c_bitaxe_get_master_bus_handle(i2c_master_bus_handle_t * dev_handle)
 esp_err_t i2c_bitaxe_register_read(i2c_master_dev_handle_t dev_handle, uint8_t reg_addr, uint8_t * read_buf, size_t len)
 {
     return i2c_transfer_with_retries(dev_handle, &reg_addr, 1, read_buf, len);
+}
+
+/* Optional telemetry: one attempt, without retries or per-attempt error logs. */
+static esp_err_t i2c_optional_transfer(i2c_master_dev_handle_t dev_handle,
+                                       const uint8_t * write_buf, size_t write_len,
+                                       uint8_t * read_buf, size_t read_len)
+{
+    if (s_i2c_mutex) {
+        xSemaphoreTakeRecursive(s_i2c_mutex, portMAX_DELAY);
+    }
+    esp_err_t err;
+    if (read_buf && read_len > 0) {
+        err = i2c_master_transmit_receive(dev_handle, write_buf, write_len, read_buf, read_len,
+                                          I2C_MASTER_TIMEOUT_MS);
+    } else {
+        err = i2c_master_transmit(dev_handle, write_buf, write_len, I2C_MASTER_TIMEOUT_MS);
+    }
+    if (s_i2c_mutex) {
+        xSemaphoreGiveRecursive(s_i2c_mutex);
+    }
+    return err;
+}
+
+esp_err_t i2c_bitaxe_register_read_optional(i2c_master_dev_handle_t dev_handle, uint8_t reg_addr,
+                                            uint8_t * read_buf, size_t len)
+{
+    return i2c_optional_transfer(dev_handle, &reg_addr, 1, read_buf, len);
+}
+
+esp_err_t i2c_bitaxe_register_write_byte_optional(i2c_master_dev_handle_t dev_handle, uint8_t reg_addr,
+                                                  uint8_t data)
+{
+    uint8_t write_buf[2] = {reg_addr, data};
+    return i2c_optional_transfer(dev_handle, write_buf, sizeof(write_buf), NULL, 0);
 }
 
 /**

@@ -7,6 +7,15 @@
 #include "asic_common.h"
 #include "serial.h"
 #include "asic_reset.h"
+#include "device_config.h"
+#include "bm1746.h"
+#include "ISL68127.h"
+#include "vcore.h"
+#include "z1_power_seq.h"
+#include "z1_ramp.h"
+#include "thermal.h"
+#include "nvs_config.h"
+#include "sdkconfig.h"
 
 static const char *TAG = "asic_init";
 
@@ -18,6 +27,47 @@ static const char *TAG = "asic_init";
 
 #define ASIC_UART_SETTLE_MS 20
 
+#ifdef CONFIG_HONEY_BADGER_Z1_ENABLE_MINING
+static bool z1_set_buck_cb(bool enable, void * ctx)
+{
+    (void)ctx;
+    return VCORE_z1_set_buck_enable(enable) == ESP_OK;
+}
+
+static bool z1_set_reset_cb(bool release_high, void * ctx)
+{
+    (void)ctx;
+    return (release_high ? asic_release_reset_high() : asic_hold_reset_low()) == ESP_OK;
+}
+
+static bool z1_prep_reg_cb(void * ctx)
+{
+    (void)ctx;
+    if (!ISL68127_is_ready()) {
+        return ISL68127_init() == ESP_OK;
+    }
+    return ISL68127_clear_faults() == ESP_OK;
+}
+
+static bool z1_write_vout_cb(uint16_t mv, void * ctx)
+{
+    (void)ctx;
+    return ISL68127_set_voltage((float)mv / 1000.0f) == ESP_OK;
+}
+
+static int16_t z1_read_vout_cb(void * ctx)
+{
+    (void)ctx;
+    return ISL68127_get_voltage_mv();
+}
+
+static void z1_delay_cb(uint32_t ms, void * ctx)
+{
+    (void)ctx;
+    vTaskDelay(pdMS_TO_TICKS(ms));
+}
+#endif
+
 uint8_t asic_initialize(GlobalState *GLOBAL_STATE, asic_init_mode_t mode, uint32_t stabilization_delay_ms)
 {
     const char *mode_str = (mode == ASIC_INIT_COLD_BOOT) ? "cold boot" : "recovery";
@@ -25,6 +75,77 @@ uint8_t asic_initialize(GlobalState *GLOBAL_STATE, asic_init_mode_t mode, uint32
                                      ? GLOBAL_STATE->DEVICE_CONFIG.family.asic.init_retry_attempts
                                      : 1;
     ESP_LOGI(TAG, "Starting ASIC initialization (%s mode)", mode_str);
+
+    if (GLOBAL_STATE->DEVICE_CONFIG.family.asic.id == BM1746) {
+        BM1746_set_work_enabled(false);
+        GLOBAL_STATE->ASIC_initalized = false;
+        BM1746_uart_reserve();
+#ifdef CONFIG_HONEY_BADGER_Z1_ENABLE_MINING
+        ESP_LOGI(TAG, "Starting Z1 Mini power-up sequence and BM1746 Equihash ASIC init");
+
+        const z1_power_ops_t ops = {
+            .set_buck_enable = z1_set_buck_cb,
+            .set_asic_reset = z1_set_reset_cb,
+            .prepare_regulator = z1_prep_reg_cb,
+            .write_vout_mv = z1_write_vout_cb,
+            .read_vout_mv = z1_read_vout_cb,
+            .delay_ms = z1_delay_cb,
+        };
+
+        if (Thermal_set_fan_percent(&GLOBAL_STATE->DEVICE_CONFIG, 1.0f) != ESP_OK) {
+            ESP_LOGW(TAG, "Could not start Z1 Mini fan before core power-up");
+        } else {
+            GLOBAL_STATE->POWER_MANAGEMENT_MODULE.fan_perc = 100.0f;
+        }
+        uint16_t applied_mv = 0;
+        int16_t last_vout_mv = 0;
+        z1_power_seq_result_t seq = z1_power_up_sequence(&ops, GLOBAL_STATE, Z1_RAMP_START_MV, &applied_mv, &last_vout_mv);
+        if (seq != Z1_POWER_SEQ_OK) {
+            ESP_LOGE(TAG, "Z1 Mini core supply not confirmed (result=%d, READ_VOUT=%d mV, target=%u mV); aborting BM1746 init",
+                     (int)seq, (int)last_vout_mv, (unsigned)applied_mv);
+            ISL68127_log_faults("core power-up failed");
+            GLOBAL_STATE->ASIC_initalized = false;
+            GLOBAL_STATE->SYSTEM_MODULE.asic_status = "Z1 core supply failed";
+            BM1746_uart_release();
+            return 0;
+        }
+
+        GLOBAL_STATE->POWER_MANAGEMENT_MODULE.frequency_value =
+            nvs_config_get_float(NVS_CONFIG_ASIC_FREQUENCY);
+
+        uint8_t chips = BM1746_init(GLOBAL_STATE);
+        if (chips == 0) {
+            ESP_LOGE(TAG, "BM1746 init failed after core power-up; cutting buck and holding reset low");
+            ISL68127_log_faults("BM1746 initialization failed");
+            (void)VCORE_z1_set_buck_enable(false);
+            (void)asic_hold_reset_low();
+            GLOBAL_STATE->ASIC_initalized = false;
+            const char * why = BM1746_last_init_failure();
+            GLOBAL_STATE->SYSTEM_MODULE.asic_status = (why != NULL) ? why : "BM1746 init failed";
+            BM1746_uart_release();
+            return 0;
+        }
+
+        GLOBAL_STATE->ASIC_initalized = true;
+        /* NULL keeps the normal screens; a non-NULL asic_status takes over the display. */
+        GLOBAL_STATE->SYSTEM_MODULE.asic_status = NULL;
+        ESP_LOGI(TAG, "Z1 Mini VOUT readback confirmed: %d mV (target %u mV)", (int)last_vout_mv, (unsigned)applied_mv);
+        ESP_LOGI(TAG, "Z1 Mini ASIC reset released");
+        if (stabilization_delay_ms > 0) {
+            vTaskDelay(pdMS_TO_TICKS(stabilization_delay_ms));
+        }
+        BM1746_uart_release();
+        return chips;
+#else
+        ESP_LOGW(TAG, "BM1746 mining stays off: probing chip ID only, buck off and ASIC reset asserted");
+        (void)VCORE_z1_set_buck_enable(false);
+        (void)asic_hold_reset_low();
+        uint8_t chips = BM1746_init(GLOBAL_STATE);
+        GLOBAL_STATE->SYSTEM_MODULE.asic_status = "BM1746 mining disabled";
+        BM1746_uart_release();
+        return chips;
+#endif
+    }
 
     if (asic_reset(INIT_RESET_LOW_MS, INIT_RESET_RELEASE_MS) != ESP_OK) {
         GLOBAL_STATE->SYSTEM_MODULE.asic_status = "ASIC reset failed";
@@ -96,7 +217,14 @@ uint8_t asic_initialize(GlobalState *GLOBAL_STATE, asic_init_mode_t mode, uint32
     SERIAL_clear_buffer();
 
     GLOBAL_STATE->ASIC_initalized = true;
-    uint8_t difficulty_power = calculate_effective_asic_difficulty(GLOBAL_STATE->POWER_MANAGEMENT_MODULE.expected_hashrate);
+    double difficulty_hashrate = GLOBAL_STATE->POWER_MANAGEMENT_MODULE.expected_hashrate;
+    if (GLOBAL_STATE->DEVICE_CONFIG.family.id == Z1MINI) {
+        /* Expected BM1746 output is telemetry only; keep the previous initialization behavior. */
+        difficulty_hashrate = GLOBAL_STATE->POWER_MANAGEMENT_MODULE.frequency_value *
+                              GLOBAL_STATE->DEVICE_CONFIG.family.asic.small_core_count *
+                              GLOBAL_STATE->DEVICE_CONFIG.family.asic_count / 1000.0;
+    }
+    uint8_t difficulty_power = calculate_effective_asic_difficulty(difficulty_hashrate);
     ASIC_set_difficulty(GLOBAL_STATE, difficulty_power);
     
     if (stabilization_delay_ms > 0) {
