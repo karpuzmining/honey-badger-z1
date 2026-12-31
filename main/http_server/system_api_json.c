@@ -189,6 +189,7 @@ static void system_api_add_telemetry(yyjson_mut_doc *doc, yyjson_mut_val *root, 
             yyjson_mut_obj_add_uint(doc, vobj, "collision", vstats.collision);
             yyjson_mut_obj_add_uint(doc, vobj, "orderCanonicalizable", vstats.order_canonicalizable);
             yyjson_mut_obj_add_uint(doc, vobj, "prevJobMatch", vstats.prev_job_match);
+            yyjson_mut_obj_add_uint(doc, vobj, "prevJobRecovered", vstats.prev_job_recovered);
             yyjson_mut_obj_add_uint(doc, vobj, "subnonceMatch", vstats.subnonce_match);
             yyjson_mut_val * lvls = yyjson_mut_arr(doc);
             if (lvls != NULL) {

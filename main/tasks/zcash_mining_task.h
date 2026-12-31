@@ -34,6 +34,7 @@ typedef struct {
     uint32_t order_canonicalizable;
     uint32_t prev_job_match;
     uint32_t subnonce_match;
+    uint32_t prev_job_recovered;
 } zcash_verify_stats_t;
 
 void zcash_get_pipeline_stats(zcash_pipeline_stats_t * out);
