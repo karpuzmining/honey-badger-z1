@@ -227,6 +227,10 @@ export class HomeComponent implements OnInit, OnDestroy {
   }
   private grid!: GridStack;
   public editMode = false;
+  public hasCustomLayout = false;
+  private dashboardObserver?: MutationObserver;
+  private dashboardResizeObserver?: ResizeObserver;
+  private dashboardLayoutFrame = 0;
   public widgetDefs = WIDGET_DEFAULTS;
   public hiddenWidgets = new Set<string>();
   private stashedWidgets = new Map<string, HTMLElement>();
@@ -339,7 +343,9 @@ export class HomeComponent implements OnInit, OnDestroy {
         if (this.grid) {
           this.grid.enableMove(mode);
           this.grid.enableResize(mode);
+          setTimeout(() => this.chart?.chart?.resize(), 100);
         }
+        this.cd?.markForCheck();
       });
 
     this.dashboardEditService.resetRequested$
@@ -440,6 +446,9 @@ export class HomeComponent implements OnInit, OnDestroy {
   }
 
   ngOnDestroy() {
+    this.dashboardObserver?.disconnect();
+    this.dashboardResizeObserver?.disconnect();
+    cancelAnimationFrame(this.dashboardLayoutFrame);
     clearTimeout(this.resizeTimer);
     clearTimeout(this.shareAcceptedTimeout);
     clearTimeout(this.shareRejectedTimeout);
@@ -489,6 +498,7 @@ export class HomeComponent implements OnInit, OnDestroy {
     }, this.gridStackEl!.nativeElement);
 
     const savedLayout = this.storageService.getObject(DASHBOARD_LAYOUT_KEY);
+    this.hasCustomLayout = !!savedLayout && this.storageService.getItem('DASHBOARD_CUSTOM_LAYOUT_V2') === '1';
     this.grid.load(savedLayout ?? this.getInitialLayout());
 
     setTimeout(() => this.chart?.chart?.resize(), 100);
@@ -497,6 +507,30 @@ export class HomeComponent implements OnInit, OnDestroy {
       this.saveLayout();
     });
 
+    this.ngZone.runOutsideAngular(() => {
+      const update = () => this.scheduleDashboardLayout();
+      if (typeof ResizeObserver !== 'undefined') {
+        this.dashboardResizeObserver = new ResizeObserver(update);
+      }
+      if (typeof MutationObserver !== 'undefined') {
+        this.dashboardObserver = new MutationObserver(update);
+        this.dashboardObserver.observe(container, { childList: true, subtree: true });
+      }
+      update();
+    });
+
+    const markCustom = () => {
+      if (!this.editMode) return;
+      this.ngZone.run(() => {
+        this.hasCustomLayout = true;
+        this.storageService.setItem('DASHBOARD_CUSTOM_LAYOUT_V2', '1');
+        this.saveLayout();
+        this.cd.markForCheck();
+      });
+    };
+    this.grid.on('dragstop', markCustom);
+    this.grid.on('resizestop', markCustom);
+
     this.grid.on('resizestop', (_event: Event, el: GridItemHTMLElement) => {
       if (el.gridstackNode?.id === 'chart') {
         const isMobile = window.innerWidth < 768;
@@ -504,6 +538,24 @@ export class HomeComponent implements OnInit, OnDestroy {
            el.dataset['desktopH'] = String(el.gridstackNode.h);
         }
         setTimeout(() => this.chart?.chart?.resize(), 100);
+      }
+    });
+  }
+
+  private scheduleDashboardLayout(): void {
+    if (this.dashboardLayoutFrame) return;
+    this.dashboardLayoutFrame = requestAnimationFrame(() => {
+      this.dashboardLayoutFrame = 0;
+      const container = this.gridStackEl?.nativeElement;
+      if (!container) return;
+      this.dashboardResizeObserver?.disconnect();
+      for (const [upperId, lowerId] of [['heat', 'registers'], ['pool', 'blockheader']]) {
+        const upper = container.querySelector(':scope > [gs-id="' + upperId + '"]') as HTMLElement | null;
+        const visible = !!upper && upper.children.length > 0 && upper.getBoundingClientRect().height > 0;
+        if (upper) this.dashboardResizeObserver?.observe(upper);
+        const offset = visible ? (upper!.getBoundingClientRect().height + 18) + 'px' : '0px';
+        const property = '--hb-' + lowerId + '-offset';
+        if (container.style.getPropertyValue(property) !== offset) container.style.setProperty(property, offset);
       }
     });
   }
@@ -518,6 +570,8 @@ export class HomeComponent implements OnInit, OnDestroy {
   }
 
   public resetLayout(): void {
+    this.hasCustomLayout = false;
+    localStorage.removeItem('DASHBOARD_CUSTOM_LAYOUT_V2');
     localStorage.removeItem(DASHBOARD_LAYOUT_KEY);
     localStorage.removeItem(HIDDEN_WIDGETS_KEY);
     this.grid.load(this.getInitialLayout());
@@ -678,7 +732,15 @@ export class HomeComponent implements OnInit, OnDestroy {
     const chart = context.chart;
     const area = chart.chartArea;
     if (!area) return 'rgba(248, 4, 33, 0.18)';
-    const gradient = chart.ctx.createLinearGradient(0, area.top, 0, area.bottom);
+    let top = area.bottom;
+    try {
+      const meta = chart.getDatasetMeta(context.datasetIndex);
+      for (const point of meta?.data ?? []) {
+        if (!point.skip && Number.isFinite(point.y)) top = Math.min(top, point.y);
+      }
+    } catch (_) {}
+    if (top >= area.bottom) top = area.top;
+    const gradient = chart.ctx.createLinearGradient(0, top, 0, area.bottom);
     gradient.addColorStop(0, 'rgba(248, 4, 33, 0.46)');
     gradient.addColorStop(0.55, 'rgba(248, 4, 33, 0.18)');
     gradient.addColorStop(1, 'rgba(248, 4, 33, 0)');
@@ -878,7 +940,16 @@ export class HomeComponent implements OnInit, OnDestroy {
             autoSkip: false,
             maxRotation: 0,
             align: 'inner',
-            font: { family: 'HB Text', size: 13 }
+            padding: 8,
+            font: { family: 'HB Text', size: 13 },
+            callback: function(this: any, value: any) {
+              const date = new Date(Number(value));
+              if (!Number.isFinite(date.getTime())) return '';
+              const time = date.toLocaleTimeString('en-US', {hour: '2-digit', minute: '2-digit'});
+              if (this.chart?.width < 500) return time;
+              const day = date.toLocaleDateString('en-US', {month: 'short', day: 'numeric'});
+              return day + ', ' + time;
+            }
           },
           afterBuildTicks: (axis: any) => {
             // Reference style: only the first and last sample times are labelled.
@@ -931,12 +1002,19 @@ export class HomeComponent implements OnInit, OnDestroy {
           type: 'linear',
           display: true,
           position: 'left',
+          beginAtZero: false,
+          afterDataLimits: (axis: any) => this.fitChartAxis(axis, 'y'),
+          afterBuildTicks: (axis: any) => this.setChartAxisTicks(axis),
           ticks: {
             color: '#969696',
             maxTicksLimit: 4,
             font: { family: 'HB Text', size: 13 },
-            callback: (value: number) => {
+            callback: (value: number, index: number) => {
               const y1Dataset = this.chartData?.datasets?.find((d: any) => d.yAxisID === 'y');
+              if (this.latestInfo?.ASICModel === 'BM1746') {
+                if (index === 0) return '';
+                return this.formatAxisTick(value, y1Dataset?.label);
+              }
               return y1Dataset?.label ? HomeComponent.cbFormatValue(value, y1Dataset.label, {tickmark: true, zcash: this.latestInfo?.ASICModel === 'BM1746'}) : value.toString();
             }
           },
@@ -952,12 +1030,19 @@ export class HomeComponent implements OnInit, OnDestroy {
           type: 'linear',
           display: true,
           position: 'right',
+          beginAtZero: false,
+          afterDataLimits: (axis: any) => this.fitChartAxis(axis, 'y2'),
+          afterBuildTicks: (axis: any) => this.setChartAxisTicks(axis),
           ticks: {
             color: '#969696',
             maxTicksLimit: 4,
             font: { family: 'HB Text', size: 13 },
-            callback: (value: number) => {
+            callback: (value: number, index: number) => {
               const y2Dataset = this.chartData?.datasets?.find((d: any) => d.yAxisID === 'y2');
+              if (this.latestInfo?.ASICModel === 'BM1746') {
+                if (index === 0) return '';
+                return this.formatAxisTick(value, y2Dataset?.label);
+              }
               return y2Dataset?.label ? HomeComponent.cbFormatValue(value, y2Dataset.label, {tickmark: true, zcash: this.latestInfo?.ASICModel === 'BM1746'}) : value.toString();
             }
           },
@@ -971,6 +1056,78 @@ export class HomeComponent implements OnInit, OnDestroy {
     };
 
     this.chartData.labels = this.dataLabel;
+  }
+
+  private fitChartAxis(axis: any, axisId: 'y' | 'y2'): void {
+    if (this.latestInfo?.ASICModel !== 'BM1746') return;
+    const chart = axis.chart;
+    let low = Infinity;
+    let high = -Infinity;
+    (chart.data?.datasets ?? []).forEach((dataset: any, index: number) => {
+      if ((dataset.yAxisID || 'y') !== axisId || dataset.hidden || !chart.isDatasetVisible(index)) return;
+      for (const point of dataset.data ?? []) {
+        const value = point && typeof point === 'object' ? point.y : point;
+        if (typeof value === 'number' && Number.isFinite(value)) {
+          low = Math.min(low, value);
+          high = Math.max(high, value);
+        }
+      }
+    });
+
+    if (!Number.isFinite(low) || !Number.isFinite(high)) {
+      const control = axisId === 'y' ? 'chartY1Unit' : 'chartY2Unit';
+      const unit = this.form?.get(control)?.value;
+      const label = ChartUnitGroups.find(g => g.value === unit)?.labels?.[0];
+      const fallback = this.getSuggestedMaxForLabel(label, this.latestInfo);
+      axis.min = 0;
+      axis.max = Number.isFinite(fallback) && fallback > 0 ? fallback : 1;
+      return;
+    }
+
+    if (high === 0 && low === 0) {
+      const control = axisId === 'y' ? 'chartY1Unit' : 'chartY2Unit';
+      const unit = this.form?.get(control)?.value;
+      const label = ChartUnitGroups.find(g => g.value === unit)?.labels?.[0];
+      const fallback = this.getSuggestedMaxForLabel(label, this.latestInfo);
+      axis.min = 0;
+      axis.max = Number.isFinite(fallback) && fallback > 0 ? fallback : 1;
+      return;
+    }
+
+    // A flat but nonzero reading still needs a visible, stable range.
+    const span = Math.max(high - low, Math.abs(high) * 0.01, Math.abs(low) * 0.01, 0.001);
+    const lower = low - span * 0.25;
+    const upper = high + span * 0.12;
+    const rawStep = span / 4;
+    const magnitude = Math.pow(10, Math.floor(Math.log10(rawStep)));
+    const normalized = rawStep / magnitude;
+    const step = (normalized >= 5 ? 5 : normalized >= 2 ? 2 : 1) * magnitude;
+    const roundedLower = Math.floor((low - span * 0.12) / step) * step;
+    const roundedUpper = Math.ceil((high + span * 0.06) / step) * step;
+    // Prefer readable ticks, but do not add much empty space when doing so.
+    const useLower = roundedLower >= lower - span * 0.15 ? roundedLower : lower;
+    const useUpper = roundedUpper <= upper + span * 0.15 ? roundedUpper : upper;
+    axis.min = low >= 0 ? Math.max(0, useLower) : useLower;
+    axis.max = useUpper > axis.min ? useUpper : axis.min + 1;
+  }
+
+  private setChartAxisTicks(axis: any): void {
+    if (this.latestInfo?.ASICModel !== 'BM1746') return;
+    if (!Number.isFinite(axis.min) || !Number.isFinite(axis.max) || axis.max <= axis.min) return;
+    axis.ticks = [0, 1, 2, 3].map(i => ({ value: axis.min + (axis.max - axis.min) * i / 3 }));
+  }
+
+  private formatAxisTick(value: number, label: string | undefined): string {
+    if (!label) return String(value);
+    const metric = CHART_LABEL_TO_METRIC[label] || (label as ChartMetric);
+    if (metric.startsWith('hashrate')) return (value / 1000).toFixed(1);
+    if (metric === 'asicTemp' || metric === 'asicTemp2' || metric === 'vrTemp') {
+      return Math.abs(value - Math.round(value)) < 0.05 ? Math.round(value).toString() + '°' : value.toFixed(1) + '°';
+    }
+    if (metric !== 'freeHeap') {
+      value = Number(value.toFixed(Math.abs(value) >= 100 ? 0 : 2));
+    }
+    return HomeComponent.cbFormatValue(value, label, {tickmark: true, zcash: true});
   }
 
   private loadPreviousData(clear: boolean = true) {
@@ -1680,8 +1837,9 @@ export class HomeComponent implements OnInit, OnDestroy {
         this.chartOptions.scales.y.min = this.getMinForLabel(y1Label);
         this.chartOptions.scales.y2.min = this.getMinForLabel(y2Label);
 
-        this.chartOptions.scales.y.suggestedMax = this.getSuggestedMaxForLabel(y1Label, currentInfo);
-        this.chartOptions.scales.y2.suggestedMax = this.getSuggestedMaxForLabel(y2Label, currentInfo);
+        const zcash = currentInfo.ASICModel === 'BM1746';
+        this.chartOptions.scales.y.suggestedMax = zcash ? undefined : this.getSuggestedMaxForLabel(y1Label, currentInfo);
+        this.chartOptions.scales.y2.suggestedMax = zcash ? undefined : this.getSuggestedMaxForLabel(y2Label, currentInfo);
 
         this.lastBucket = currentBucket;
       }

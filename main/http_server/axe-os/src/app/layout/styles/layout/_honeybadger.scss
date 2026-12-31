@@ -510,8 +510,7 @@ input[type="text"], input[type="number"], input[type="password"], select, textar
 
 app-progressbar .bg-progressbar-value { background: var(--hb-blue) !important; }
 app-progressbar .bg-progressbar { background: #242424 !important; border-radius: 99px; }
-[gs-id="power"] app-progressbar:first-of-type .bg-progressbar-value,
-[gs-id="heat"] .mb-4:last-child app-progressbar .bg-progressbar-value {
+app-progressbar.hb-red-bar .bg-progressbar-value {
   background: var(--hb-red) !important;
 }
 

@@ -24,6 +24,7 @@ export interface ProgressBarMarker {
               {{ marker.label }}
             </small>
           </div>
+          <div class="hb-marker-note">{{ marker.label }}</div>
         }
       }
     </div>
