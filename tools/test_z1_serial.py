@@ -31,6 +31,7 @@ typedef int portMUX_TYPE;
 #define UART_STOP_BITS_1 1
 #define UART_HW_FLOWCTRL_DISABLE 0
 #define UART_PIN_NO_CHANGE -1
+#define ESP_INTR_FLAG_IRAM (1 << 10)
 #define ESP_LOGI(tag, ...) ((void)(tag))
 #define ESP_LOGE(tag, ...) ((void)(tag))
 #define ESP_ERROR_CHECK_WITHOUT_ABORT(x) ((void)(x))
@@ -80,9 +81,10 @@ esp_err_t uart_param_config(int port, const uart_config_t *c) {
 esp_err_t uart_set_pin(int port, int tx, int rx, int rts, int cts) {
  (void)port; (void)rts; (void)cts; assert(tx == 17 && rx == 18); return ESP_OK;
 }
+static int last_intr_flags = 0;
 esp_err_t uart_driver_install(int port, int rx, int tx, int q, QueueHandle_t *out, int flags) {
  static int queue;
- (void)flags;
+ last_intr_flags = flags;
  (void)queue;
  assert(port == UART_NUM_1 && !installed && tx == 2048);
  if (install_error) return install_error;
@@ -140,14 +142,22 @@ int main(void)
  assert(baud == 3125000);
 
 #ifdef CONFIG_HONEY_BADGER_Z1_ENABLE_MINING
- assert(threshold == 48 && SERIAL_get_rx_fifo_threshold() == 48);
+#ifdef CONFIG_UART_ISR_IN_IRAM
+ assert((last_intr_flags & ESP_INTR_FLAG_IRAM) != 0);
+ assert(SERIAL_is_uart_isr_in_iram());
+#else
+ assert(last_intr_flags == 0);
+ assert(!SERIAL_is_uart_isr_in_iram());
+#endif
+ assert(threshold == 32 && SERIAL_get_rx_fifo_threshold() == 32);
  assert(!survives_latency(120, 100));
  assert(survives_latency(threshold, 100));
  assert(survives_latency(threshold, 200));
+ assert(survives_latency(threshold, 300));
 
  threshold = 120; /* recovery/reinitialization must restore the threshold */
  assert(SERIAL_init() == ESP_OK);
- assert(installs == 1 && baud == 115200 && threshold == 48);
+ assert(installs == 1 && baud == 115200 && threshold == 32);
 
  threshold_error = ESP_FAIL;
  assert(SERIAL_init() == ESP_FAIL);
@@ -155,7 +165,7 @@ int main(void)
  assert(SERIAL_get_rx_fifo_threshold() == 0);
  threshold_error = 0;
  assert(SERIAL_set_baud(3125000) == ESP_OK);
- assert(SERIAL_get_rx_fifo_threshold() == 48);
+ assert(SERIAL_get_rx_fifo_threshold() == 32);
 
  installed = false;
  threshold_error = ESP_FAIL;
@@ -179,7 +189,7 @@ def main():
         headers = [
             "freertos/FreeRTOS.h", "freertos/task.h", "freertos/queue.h",
             "freertos/semphr.h", "driver/uart.h", "esp_log.h",
-            "soc/uart_struct.h", "sdkconfig.h", "utils.h", "esp_err.h",
+            "soc/uart_struct.h", "sdkconfig.h", "utils.h", "esp_err.h", "esp_intr_alloc.h",
         ]
         (tmp / "stub.h").write_text(STUB)
         for name in headers:
@@ -195,7 +205,7 @@ def main():
             cmd = ["gcc", "-std=c11", "-Wall", "-Wextra", "-Werror",
                    "-I", str(tmp), "-I", str(ROOT / "components/asic/include")]
             if enabled:
-                cmd.append("-DCONFIG_HONEY_BADGER_Z1_ENABLE_MINING=1")
+                cmd.extend(["-DCONFIG_HONEY_BADGER_Z1_ENABLE_MINING=1", "-DCONFIG_UART_ISR_IN_IRAM=1"])
             subprocess.run(cmd + ["-o", str(binary), str(source)], check=True)
             subprocess.run([str(binary)], check=True)
 

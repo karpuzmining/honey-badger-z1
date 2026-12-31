@@ -36,10 +36,10 @@
 
 static const char * TAG = "zcash_miner";
 
-#define ZCASH_JOB_RING_SIZE          16u
+#define ZCASH_JOB_RING_SIZE          32u
 #define ZCASH_RX_LINE_BUF_SIZE       4096u
 #define ZCASH_SUBMIT_BUF_SIZE        3584u
-#define ZCASH_WORK_ROLL_INTERVAL_US  4000000LL
+#define ZCASH_WORK_ROLL_INTERVAL_US  6000000LL
 #define ZCASH_TMP451_POLL_US         5000000LL
 #define ZCASH_TMP451_STEP_GAP_US     60000LL
 #define ZCASH_PARSER_STATS_LOG_US    30000000LL
@@ -106,15 +106,20 @@ typedef struct {
 static zcash_hashrate_t * s_hashrate;
 static pthread_mutex_t s_hashrate_lock = PTHREAD_MUTEX_INITIALIZER;
 
-#define ZCASH_SOLUTION_QUEUE_LEN 16u
+#define ZCASH_SOLUTION_QUEUE_LEN 32u
 #define ZCASH_SHARE_TASK_PRIORITY 14
 
 typedef struct {
     bm1746_solution_t sol;
     zcash_dispatched_job_t job;
+    bool has_prev_header;
+    uint8_t prev_header140[ZCASH_POW_HEADER_LEN];
     uint32_t session_generation;
     uint32_t clean_generation;
 } zcash_queued_solution_t;
+
+static zcash_verify_stats_t s_verify_stats;
+static pthread_mutex_t s_verify_stats_lock = PTHREAD_MUTEX_INITIALIZER;
 
 static pthread_mutex_t s_pipeline_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_mutex_t s_worker_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -313,6 +318,12 @@ static void enqueue_bm1746_solution(const bm1746_solution_t * sol, void * ctx)
         } else {
             s_rx_item->sol = *sol;
             s_rx_item->job = *slot;
+            uint8_t prev_id = (uint8_t)((sol->job_id - 1u) & 0x7Fu);
+            const zcash_dispatched_job_t * prev_slot = &s->job_ring[prev_id % ZCASH_JOB_RING_SIZE];
+            s_rx_item->has_prev_header = prev_slot->valid && prev_slot->asic_job_id == prev_id;
+            if (s_rx_item->has_prev_header) {
+                memcpy(s_rx_item->prev_header140, prev_slot->header140, ZCASH_POW_HEADER_LEN);
+            }
             s_rx_item->session_generation = s_pipeline_generation;
             s_rx_item->clean_generation = s->clean_generation;
             if (xQueueSend(s_solution_queue, s_rx_item, 0) != pdTRUE) {
@@ -325,10 +336,53 @@ static void enqueue_bm1746_solution(const bm1746_solution_t * sol, void * ctx)
     pthread_mutex_unlock(&s_pipeline_lock);
 }
 
+static const char * verify_reason_name(equihash_verify_reason_t reason)
+{
+    switch (reason) {
+    case EQUIHASH_VERIFY_OK:         return "ok";
+    case EQUIHASH_VERIFY_BAD_FORMAT: return "bad_format";
+    case EQUIHASH_VERIFY_ORDER:      return "order";
+    case EQUIHASH_VERIFY_DUPLICATE:  return "duplicate";
+    case EQUIHASH_VERIFY_COLLISION:  return "collision";
+    default:                         return "unknown";
+    }
+}
+
+static void record_verify_diag(const equihash_verify_diag_t * diag,
+                               bool canon_ok, bool prev_job_ok, bool subnonce_ok)
+{
+    pthread_mutex_lock(&s_verify_stats_lock);
+    switch (diag->reason) {
+    case EQUIHASH_VERIFY_OK:         s_verify_stats.ok++; break;
+    case EQUIHASH_VERIFY_BAD_FORMAT: s_verify_stats.bad_format++; break;
+    case EQUIHASH_VERIFY_ORDER:      s_verify_stats.order++; break;
+    case EQUIHASH_VERIFY_DUPLICATE:  s_verify_stats.duplicate++; break;
+    case EQUIHASH_VERIFY_COLLISION:
+        s_verify_stats.collision++;
+        if (diag->fail_level >= 1u && diag->fail_level <= 9u) {
+            s_verify_stats.fail_level[diag->fail_level - 1u]++;
+        }
+        break;
+    default: break;
+    }
+    if (canon_ok) s_verify_stats.order_canonicalizable++;
+    if (prev_job_ok) s_verify_stats.prev_job_match++;
+    if (subnonce_ok) s_verify_stats.subnonce_match++;
+    pthread_mutex_unlock(&s_verify_stats_lock);
+}
+
+void zcash_get_verify_stats(zcash_verify_stats_t * out)
+{
+    if (out == NULL) return;
+    pthread_mutex_lock(&s_verify_stats_lock);
+    *out = s_verify_stats;
+    pthread_mutex_unlock(&s_verify_stats_lock);
+}
+
 static void process_bm1746_solution(zcash_session_t * s, const zcash_queued_solution_t * item)
 {
     const bm1746_solution_t * sol = &item->sol;
-    ESP_LOGI(TAG, "BM1746 solution received (asic job id=%u)", (unsigned)sol->job_id);
+    ESP_LOGD(TAG, "BM1746 solution received (asic job id=%u)", (unsigned)sol->job_id);
 
     const zcash_dispatched_job_t * slot = &item->job;
     if (queued_solution_stale(s, item)) {
@@ -341,17 +395,44 @@ static void process_bm1746_solution(zcash_session_t * s, const zcash_queued_solu
     memcpy(header140, slot->header140, sizeof(header140));
     bm1746_apply_solution_nonce(header140, sol);
 
-    if (!equihash_zcash_verify_solution(header140, sol->solution)) {
+    equihash_verify_diag_t diag;
+    if (!equihash_zcash_verify_solution_diag(header140, sol->solution, &diag)) {
+        bool canon_ok = false;
+        bool prev_job_ok = false;
+        bool subnonce_ok = false;
+        if (diag.reason == EQUIHASH_VERIFY_ORDER) {
+            static uint8_t canon_sol[ZCASH_SOLUTION_LEN];
+            if (equihash_zcash_canonicalize_solution(sol->solution, canon_sol)) {
+                canon_ok = equihash_zcash_verify_solution(header140, canon_sol);
+            }
+        } else if (diag.reason == EQUIHASH_VERIFY_COLLISION && diag.fail_level == 1u) {
+            if (item->has_prev_header) {
+                uint8_t prev_hdr[ZCASH_POW_HEADER_LEN];
+                memcpy(prev_hdr, item->prev_header140, sizeof(prev_hdr));
+                bm1746_apply_solution_nonce(prev_hdr, sol);
+                prev_job_ok = equihash_zcash_verify_solution(prev_hdr, sol->solution);
+            }
+            if (!prev_job_ok) {
+                uint8_t alt_hdr[ZCASH_POW_HEADER_LEN];
+                memcpy(alt_hdr, slot->header140, sizeof(alt_hdr));
+                memcpy(alt_hdr + BM1746_HEADER_NONCE_PATCH_OFF, sol->subnonce4, BM1746_HEADER_NONCE_PATCH_LEN);
+                subnonce_ok = equihash_zcash_verify_solution(alt_hdr, sol->solution);
+            }
+        }
+        record_verify_diag(&diag, canon_ok, prev_job_ok, subnonce_ok);
         s->invalid_solutions++;
         pthread_mutex_lock(&s_hashrate_lock);
         zcash_hashrate_solution(s_hashrate, false, 0.0, esp_timer_get_time());
         pthread_mutex_unlock(&s_hashrate_lock);
-        ESP_LOGW(TAG, "Rejected invalid Equihash (200,9) solution from BM1746 (total=%lu)",
-                 (unsigned long)s->invalid_solutions);
+        ESP_LOGW(TAG, "Rejected invalid Equihash (200,9) solution from BM1746 (total=%lu, reason=%s, level=%u, idx=%u, canon=%d, prev=%d, sub=%d)",
+                 (unsigned long)s->invalid_solutions, verify_reason_name(diag.reason),
+                 (unsigned)diag.fail_level, (unsigned)diag.fail_index,
+                 canon_ok ? 1 : 0, prev_job_ok ? 1 : 0, subnonce_ok ? 1 : 0);
         return;
     }
 
-    ESP_LOGI(TAG, "BM1746 solution verified (Equihash 200,9, asic job id=%u)", (unsigned)sol->job_id);
+    record_verify_diag(&diag, false, false, false);
+    ESP_LOGD(TAG, "BM1746 solution verified (Equihash 200,9, asic job id=%u)", (unsigned)sol->job_id);
 
     uint8_t hash_be[ZCASH_STRATUM_TARGET_LEN];
     equihash_zcash_block_hash_be(header140, sol->solution, hash_be);
@@ -882,6 +963,16 @@ static void run_zcash_pool_session(zcash_session_t * s, uint16_t pool_idx)
                      (unsigned long)st.discarded_bytes, (unsigned long)st.incomplete_sets,
                      (unsigned long)pipe.queue_depth, (unsigned long)pipe.queue_capacity,
                      (unsigned long)pipe.queue_dropped);
+            zcash_verify_stats_t vs;
+            zcash_get_verify_stats(&vs);
+            ESP_LOGI(TAG, "BM1746 verify diag: ok=%lu bad_fmt=%lu order=%lu dup=%lu collision=%lu | lvl1..9=%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu | canon=%lu prev=%lu sub=%lu",
+                     (unsigned long)vs.ok, (unsigned long)vs.bad_format, (unsigned long)vs.order,
+                     (unsigned long)vs.duplicate, (unsigned long)vs.collision,
+                     (unsigned long)vs.fail_level[0], (unsigned long)vs.fail_level[1], (unsigned long)vs.fail_level[2],
+                     (unsigned long)vs.fail_level[3], (unsigned long)vs.fail_level[4], (unsigned long)vs.fail_level[5],
+                     (unsigned long)vs.fail_level[6], (unsigned long)vs.fail_level[7], (unsigned long)vs.fail_level[8],
+                     (unsigned long)vs.order_canonicalizable, (unsigned long)vs.prev_job_match,
+                     (unsigned long)vs.subnonce_match);
             ESP_LOGI(TAG, "Zcash result filter: below_target=%lu unknown_or_stale_job=%lu pool_difficulty=%.3f job_age=%lld ms",
                      (unsigned long)__atomic_load_n(&s->below_target_solutions, __ATOMIC_RELAXED),
                      (unsigned long)__atomic_load_n(&s->unknown_job_solutions, __ATOMIC_RELAXED),

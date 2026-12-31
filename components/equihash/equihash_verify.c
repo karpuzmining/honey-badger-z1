@@ -418,10 +418,67 @@ static void compute_leaf_hash(const blake2b_state_t * base_state,
     memcpy(out_hash, digest + ((index & 1u) ? EQUIHASH_HASH_BYTES : 0u), EQUIHASH_HASH_BYTES);
 }
 
+bool equihash_zcash_pack_indices(const uint32_t indices[ZCASH_EQUIHASH_INDEX_COUNT],
+                                 uint8_t out_solution[ZCASH_SOLUTION_LEN])
+{
+    if (indices == NULL || out_solution == NULL) {
+        return false;
+    }
+
+    uint32_t acc = 0;
+    unsigned acc_bits = 0;
+    size_t out_i = 0;
+    const uint32_t mask = (1u << ZCASH_EQUIHASH_INDEX_BITS) - 1u;
+
+    for (size_t i = 0; i < ZCASH_EQUIHASH_INDEX_COUNT; i++) {
+        if ((indices[i] & ~mask) != 0u) {
+            return false;
+        }
+        acc = (acc << ZCASH_EQUIHASH_INDEX_BITS) | indices[i];
+        acc_bits += ZCASH_EQUIHASH_INDEX_BITS;
+        while (acc_bits >= 8u && out_i < ZCASH_SOLUTION_LEN) {
+            acc_bits -= 8u;
+            out_solution[out_i++] = (uint8_t)((acc >> acc_bits) & 0xFFu);
+        }
+    }
+
+    return out_i == ZCASH_SOLUTION_LEN && acc_bits == 0u;
+}
+
+static void canonicalize_subtree(uint32_t * indices, unsigned level)
+{
+    if (level == 0u) {
+        return;
+    }
+    size_t half = (size_t)1u << (level - 1u);
+    canonicalize_subtree(indices, level - 1u);
+    canonicalize_subtree(indices + half, level - 1u);
+    if (indices[0] > indices[half]) {
+        for (size_t i = 0; i < half; i++) {
+            uint32_t tmp = indices[i];
+            indices[i] = indices[half + i];
+            indices[half + i] = tmp;
+        }
+    }
+}
+
+bool equihash_zcash_canonicalize_solution(const uint8_t solution[ZCASH_SOLUTION_LEN],
+                                          uint8_t out_solution[ZCASH_SOLUTION_LEN])
+{
+    uint32_t indices[ZCASH_EQUIHASH_INDEX_COUNT];
+    if (!equihash_zcash_unpack_indices(solution, indices)) {
+        return false;
+    }
+    canonicalize_subtree(indices, ZCASH_EQUIHASH_K);
+    return equihash_zcash_pack_indices(indices, out_solution);
+}
+
 static bool verify_subtree(const blake2b_state_t * base_state,
                            const uint32_t * indices,
+                           size_t base_offset,
                            unsigned level,
-                           uint8_t out_xor[EQUIHASH_HASH_BYTES])
+                           uint8_t out_xor[EQUIHASH_HASH_BYTES],
+                           equihash_verify_diag_t * out_diag)
 {
     if (level == 0u) {
         compute_leaf_hash(base_state, indices[0], out_xor);
@@ -431,16 +488,21 @@ static bool verify_subtree(const blake2b_state_t * base_state,
     size_t half = (size_t)1u << (level - 1u);
     /* Canonical subtree order: left subtree starts with a strictly smaller index. */
     if (indices[0] >= indices[half]) {
+        if (out_diag != NULL) {
+            out_diag->reason = EQUIHASH_VERIFY_ORDER;
+            out_diag->fail_level = (uint8_t)level;
+            out_diag->fail_index = (uint16_t)base_offset;
+        }
         return false;
     }
 
     uint8_t left[EQUIHASH_HASH_BYTES];
     uint8_t right[EQUIHASH_HASH_BYTES];
 
-    if (!verify_subtree(base_state, indices, level - 1u, left)) {
+    if (!verify_subtree(base_state, indices, base_offset, level - 1u, left, out_diag)) {
         return false;
     }
-    if (!verify_subtree(base_state, indices + half, level - 1u, right)) {
+    if (!verify_subtree(base_state, indices + half, base_offset + half, level - 1u, right, out_diag)) {
         return false;
     }
 
@@ -451,19 +513,45 @@ static bool verify_subtree(const blake2b_state_t * base_state,
     unsigned zero_bits = (level == ZCASH_EQUIHASH_K)
         ? ZCASH_EQUIHASH_N
         : (level * EQUIHASH_COLLISION_BITS);
-    return leading_bits_are_zero(out_xor, zero_bits);
+    if (!leading_bits_are_zero(out_xor, zero_bits)) {
+        if (out_diag != NULL) {
+            out_diag->reason = EQUIHASH_VERIFY_COLLISION;
+            out_diag->fail_level = (uint8_t)level;
+            out_diag->fail_index = (uint16_t)base_offset;
+        }
+        return false;
+    }
+    return true;
 }
 
-bool equihash_zcash_verify_solution(const uint8_t header140[ZCASH_POW_HEADER_LEN],
-                                    const uint8_t solution[ZCASH_SOLUTION_LEN])
+bool equihash_zcash_verify_solution_diag(const uint8_t header140[ZCASH_POW_HEADER_LEN],
+                                         const uint8_t solution[ZCASH_SOLUTION_LEN],
+                                         equihash_verify_diag_t * out_diag)
 {
+    if (out_diag != NULL) {
+        memset(out_diag, 0, sizeof(*out_diag));
+    }
+
     if (!equihash_zcash_pow_header_is_well_formed(header140, ZCASH_POW_HEADER_LEN) ||
         !equihash_zcash_solution_encoding_is_well_formed(solution, ZCASH_SOLUTION_LEN)) {
+        if (out_diag != NULL) {
+            out_diag->reason = EQUIHASH_VERIFY_BAD_FORMAT;
+        }
         return false;
     }
 
     uint32_t indices[ZCASH_EQUIHASH_INDEX_COUNT];
     if (!equihash_zcash_unpack_indices(solution, indices)) {
+        if (out_diag != NULL) {
+            out_diag->reason = EQUIHASH_VERIFY_BAD_FORMAT;
+        }
+        return false;
+    }
+
+    if (!has_distinct_indices(indices)) {
+        if (out_diag != NULL) {
+            out_diag->reason = EQUIHASH_VERIFY_DUPLICATE;
+        }
         return false;
     }
 
@@ -473,13 +561,14 @@ bool equihash_zcash_verify_solution(const uint8_t header140[ZCASH_POW_HEADER_LEN
         size_t half = step >> 1;
         for (size_t i = 0; i < ZCASH_EQUIHASH_INDEX_COUNT; i += step) {
             if (indices[i] >= indices[i + half]) {
+                if (out_diag != NULL) {
+                    out_diag->reason = EQUIHASH_VERIFY_ORDER;
+                    out_diag->fail_level = (uint8_t)level;
+                    out_diag->fail_index = (uint16_t)i;
+                }
                 return false;
             }
         }
-    }
-
-    if (!has_distinct_indices(indices)) {
-        return false;
     }
 
     blake2b_state_t base_state;
@@ -487,7 +576,20 @@ bool equihash_zcash_verify_solution(const uint8_t header140[ZCASH_POW_HEADER_LEN
     blake2b_update(&base_state, header140, ZCASH_POW_HEADER_LEN);
 
     uint8_t root_xor[EQUIHASH_HASH_BYTES];
-    return verify_subtree(&base_state, indices, ZCASH_EQUIHASH_K, root_xor);
+    if (!verify_subtree(&base_state, indices, 0u, ZCASH_EQUIHASH_K, root_xor, out_diag)) {
+        return false;
+    }
+
+    if (out_diag != NULL) {
+        out_diag->reason = EQUIHASH_VERIFY_OK;
+    }
+    return true;
+}
+
+bool equihash_zcash_verify_solution(const uint8_t header140[ZCASH_POW_HEADER_LEN],
+                                    const uint8_t solution[ZCASH_SOLUTION_LEN])
+{
+    return equihash_zcash_verify_solution_diag(header140, solution, NULL);
 }
 
 void equihash_zcash_block_hash_be(const uint8_t header140[ZCASH_POW_HEADER_LEN],

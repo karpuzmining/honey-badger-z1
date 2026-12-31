@@ -16,9 +16,43 @@
  * unit tests and on ESP32-S3 FreeRTOS tasks with low stack usage.
  */
 
+typedef enum {
+    EQUIHASH_VERIFY_OK = 0,
+    EQUIHASH_VERIFY_BAD_FORMAT = 1,
+    EQUIHASH_VERIFY_ORDER = 2,
+    EQUIHASH_VERIFY_DUPLICATE = 3,
+    EQUIHASH_VERIFY_COLLISION = 4,
+} equihash_verify_reason_t;
+
+typedef struct {
+    equihash_verify_reason_t reason;
+    uint8_t fail_level;   /* 1..9 when reason == ORDER or COLLISION, else 0 */
+    uint16_t fail_index;  /* 0..511 leaf offset of failing subtree, else 0 */
+} equihash_verify_diag_t;
+
 /* Unpack 512 x 21-bit big-endian indices from a 1344-byte minimal solution. */
 bool equihash_zcash_unpack_indices(const uint8_t solution[ZCASH_SOLUTION_LEN],
                                    uint32_t out_indices[ZCASH_EQUIHASH_INDEX_COUNT]);
+
+/* Pack 512 x 21-bit indices into a 1344-byte big-endian minimal solution. */
+bool equihash_zcash_pack_indices(const uint32_t indices[ZCASH_EQUIHASH_INDEX_COUNT],
+                                 uint8_t out_solution[ZCASH_SOLUTION_LEN]);
+
+/*
+ * Reorder subtrees of a 1344-byte Equihash (200, 9) solution into canonical
+ * order (leftmost leaf index < right sibling's leftmost leaf index at every
+ * level) without modifying the underlying set of 512 indices.
+ */
+bool equihash_zcash_canonicalize_solution(const uint8_t solution[ZCASH_SOLUTION_LEN],
+                                          uint8_t out_solution[ZCASH_SOLUTION_LEN]);
+
+/*
+ * Verify an Equihash (200, 9) solution against a 140-byte Zcash PoW header
+ * and optionally report the exact failure reason, tree level, and leaf offset.
+ */
+bool equihash_zcash_verify_solution_diag(const uint8_t header140[ZCASH_POW_HEADER_LEN],
+                                         const uint8_t solution[ZCASH_SOLUTION_LEN],
+                                         equihash_verify_diag_t * out_diag);
 
 /*
  * Verify an Equihash (200, 9) solution against a 140-byte Zcash PoW header.
