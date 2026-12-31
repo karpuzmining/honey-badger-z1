@@ -2,6 +2,7 @@
 #define SERIAL_H_
 
 #include "esp_err.h"
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -17,6 +18,7 @@ typedef struct {
 void SERIAL_get_uart_stats(serial_uart_stats_t * out);
 size_t SERIAL_rx_available(void);
 uint8_t SERIAL_get_rx_fifo_threshold(void);
+bool SERIAL_is_uart_isr_in_iram(void);
 
 typedef enum
 {

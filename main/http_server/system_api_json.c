@@ -175,12 +175,29 @@ static void system_api_add_telemetry(yyjson_mut_doc *doc, yyjson_mut_val *root, 
             yyjson_mut_obj_add_uint(doc, rx, "queueCapacity", pipe.queue_capacity);
             yyjson_mut_obj_add_uint(doc, rx, "queueDropped", pipe.queue_dropped);
             yyjson_mut_obj_add_uint(doc, rx, "fifoThreshold", SERIAL_get_rx_fifo_threshold());
-#ifdef CONFIG_UART_ISR_IN_IRAM
-            yyjson_mut_obj_add_bool(doc, rx, "uartIsrInIram", true);
-#else
-            yyjson_mut_obj_add_bool(doc, rx, "uartIsrInIram", false);
-#endif
+            yyjson_mut_obj_add_bool(doc, rx, "uartIsrInIram", SERIAL_is_uart_isr_in_iram());
             yyjson_mut_obj_add_val(doc, root, "bm1746Rx", rx);
+        }
+        zcash_verify_stats_t vstats;
+        zcash_get_verify_stats(&vstats);
+        yyjson_mut_val * vobj = yyjson_mut_obj(doc);
+        if (vobj != NULL) {
+            yyjson_mut_obj_add_uint(doc, vobj, "ok", vstats.ok);
+            yyjson_mut_obj_add_uint(doc, vobj, "badFormat", vstats.bad_format);
+            yyjson_mut_obj_add_uint(doc, vobj, "order", vstats.order);
+            yyjson_mut_obj_add_uint(doc, vobj, "duplicate", vstats.duplicate);
+            yyjson_mut_obj_add_uint(doc, vobj, "collision", vstats.collision);
+            yyjson_mut_obj_add_uint(doc, vobj, "orderCanonicalizable", vstats.order_canonicalizable);
+            yyjson_mut_obj_add_uint(doc, vobj, "prevJobMatch", vstats.prev_job_match);
+            yyjson_mut_obj_add_uint(doc, vobj, "subnonceMatch", vstats.subnonce_match);
+            yyjson_mut_val * lvls = yyjson_mut_arr(doc);
+            if (lvls != NULL) {
+                for (int i = 0; i < 9; i++) {
+                    yyjson_mut_arr_add_uint(doc, lvls, vstats.fail_level[i]);
+                }
+                yyjson_mut_obj_add_val(doc, vobj, "failLevel", lvls);
+            }
+            yyjson_mut_obj_add_val(doc, root, "bm1746Verify", vobj);
         }
     } else {
         yyjson_mut_obj_add_double(doc, root, "totalHashes", SYSTEM_noinit_get_total_hashes());

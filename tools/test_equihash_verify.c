@@ -185,6 +185,42 @@ static void test_negative_cases(void)
     indices[255] = indices[0];
     pack_indices(indices, bad_sol);
     assert(!equihash_zcash_verify_solution(header, bad_sol));
+
+    /* Diagnostic verifier: valid solution reports OK */
+    equihash_verify_diag_t diag;
+    assert(equihash_zcash_verify_solution_diag(header, sol, &diag));
+    assert(diag.reason == EQUIHASH_VERIFY_OK);
+
+    /* Diagnostic verifier: non-canonical subtree order reports ORDER and canonicalizes back */
+    assert(equihash_zcash_unpack_indices(sol, indices));
+    tmp = indices[0];
+    indices[0] = indices[1];
+    indices[1] = tmp;
+    assert(equihash_zcash_pack_indices(indices, bad_sol));
+    assert(!equihash_zcash_verify_solution_diag(header, bad_sol, &diag));
+    assert(diag.reason == EQUIHASH_VERIFY_ORDER);
+    assert(diag.fail_level == 1u && diag.fail_index == 0u);
+    uint8_t recanon[ZCASH_SOLUTION_LEN];
+    assert(equihash_zcash_canonicalize_solution(bad_sol, recanon));
+    assert(memcmp(recanon, sol, ZCASH_SOLUTION_LEN) == 0);
+    assert(equihash_zcash_verify_solution_diag(header, recanon, &diag));
+    assert(diag.reason == EQUIHASH_VERIFY_OK);
+
+    /* Diagnostic verifier: duplicate index (with canonical order) reports DUPLICATE */
+    assert(equihash_zcash_unpack_indices(sol, indices));
+    indices[255] = indices[0];
+    assert(equihash_zcash_pack_indices(indices, bad_sol));
+    assert(equihash_zcash_canonicalize_solution(bad_sol, recanon));
+    assert(!equihash_zcash_verify_solution_diag(header, recanon, &diag));
+    assert(diag.reason == EQUIHASH_VERIFY_DUPLICATE);
+
+    /* Diagnostic verifier: wrong header reports COLLISION at level 1, index 0 */
+    uint8_t bad_hdr[ZCASH_POW_HEADER_LEN];
+    memcpy(bad_hdr, header, sizeof(bad_hdr));
+    bad_hdr[139] ^= 0x01u;
+    assert(!equihash_zcash_verify_solution_diag(bad_hdr, sol, &diag));
+    assert(diag.reason == EQUIHASH_VERIFY_COLLISION);
+    assert(diag.fail_level == 1u && diag.fail_index == 0u);
 }
 
 int main(void)

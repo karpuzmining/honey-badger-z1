@@ -8,6 +8,7 @@
 
 #include "driver/uart.h"
 
+#include "esp_intr_alloc.h"
 #include "esp_log.h"
 #include "soc/uart_struct.h"
 
@@ -33,10 +34,16 @@ static SemaphoreHandle_t s_uart_events_mutex = NULL;
 static serial_uart_stats_t s_uart_stats;
 static portMUX_TYPE s_uart_stats_mux = portMUX_INITIALIZER_UNLOCKED;
 static volatile uint8_t s_rx_fifo_threshold = 0;
+static volatile bool s_uart_isr_in_iram = false;
 
 uint8_t SERIAL_get_rx_fifo_threshold(void)
 {
     return s_rx_fifo_threshold;
+}
+
+bool SERIAL_is_uart_isr_in_iram(void)
+{
+    return s_uart_isr_in_iram;
 }
 
 void SERIAL_get_uart_stats(serial_uart_stats_t * out)
@@ -120,8 +127,13 @@ esp_err_t SERIAL_init(void)
             return ESP_ERR_NO_MEM;
         }
     }
-    esp_err_t err = uart_driver_install(UART_NUM_1, SERIAL_RX_BUF_SIZE, BUF_SIZE * 2, 128, &events, 0);
+    int intr_flags = 0;
+#ifdef CONFIG_UART_ISR_IN_IRAM
+    intr_flags = ESP_INTR_FLAG_IRAM;
+#endif
+    esp_err_t err = uart_driver_install(UART_NUM_1, SERIAL_RX_BUF_SIZE, BUF_SIZE * 2, 128, &events, intr_flags);
     if (err == ESP_OK) {
+        s_uart_isr_in_iram = (intr_flags & ESP_INTR_FLAG_IRAM) != 0;
         portENTER_CRITICAL(&s_uart_stats_mux);
         s_uart_events = events;
         portEXIT_CRITICAL(&s_uart_stats_mux);
