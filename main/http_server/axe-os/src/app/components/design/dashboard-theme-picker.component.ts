@@ -11,6 +11,7 @@ import { DashboardTheme, DashboardThemeService } from '../../services/dashboard-
       <div class="hb-theme-picker-options">
         <button type="button" (click)="select('standard')" [attr.aria-pressed]="(theme$ | async) === 'standard'">Standard</button>
         <button type="button" (click)="select('milspec')" [attr.aria-pressed]="(theme$ | async) === 'milspec'">Mil-Spec</button>
+        <button type="button" (click)="select('classic')" [attr.aria-pressed]="(theme$ | async) === 'classic'">Classic</button>
       </div>
     </div>
   `

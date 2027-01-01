@@ -12,8 +12,9 @@
   <script>
     (function () {
       try {
-        if (localStorage.getItem('hb-dashboard-theme') === 'milspec') {
-          document.documentElement.setAttribute('data-theme', 'milspec');
+        const theme = localStorage.getItem('hb-dashboard-theme');
+        if (theme === 'milspec' || theme === 'classic') {
+          document.documentElement.setAttribute('data-theme', theme);
         }
       } catch (e) { }
     })();

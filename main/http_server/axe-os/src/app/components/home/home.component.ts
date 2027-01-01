@@ -1,4 +1,4 @@
-import { DashboardThemeService, MILSPEC_EMBLEM, MILSPEC_HERO } from 'src/app/services/dashboard-theme.service';
+import { DashboardThemeService, isClassicTheme as hbClassic, MILSPEC_EMBLEM, MILSPEC_HERO } from 'src/app/services/dashboard-theme.service';
 import { Component, OnInit, ViewChild, Input, OnDestroy, ElementRef, HostListener, effect, NgZone, ChangeDetectionStrategy, ChangeDetectorRef } from '@angular/core';
 import { map, Observable, shareReplay, Subscription, switchMap, tap, first, Subject, takeUntil, BehaviorSubject, filter, combineLatest, finalize, catchError, of, startWith } from 'rxjs';
 import { HttpErrorResponse } from '@angular/common/http';
@@ -76,7 +76,7 @@ export interface SparklineAsicRow {
 }
 
 const HOME_CHART_DATA_SOURCES = 'HOME_CHART_DATA_SOURCES';
-const HOME_CHART_HIDDEN_SENSORS = 'HOME_CHART_HIDDEN_SENSORS';
+const HOME_CHART_HIDDEN_SENSORS = hbClassic() ? 'HOME_CHART_HIDDEN_SENSORS_CLASSIC' : 'HOME_CHART_HIDDEN_SENSORS';
 
 const hbGlowPlugin = {
   id: 'hbLatestGlow',
@@ -140,12 +140,29 @@ function hbMilspec(): boolean {
   return typeof document !== 'undefined' && document.documentElement.getAttribute('data-theme') === 'milspec';
 }
 
-const DASHBOARD_LAYOUT_KEY = 'DASHBOARD_LAYOUT_V1';
+const CLASSIC_DASHBOARD = hbClassic();
+const DASHBOARD_LAYOUT_KEY = CLASSIC_DASHBOARD ? 'DASHBOARD_LAYOUT_CLASSIC_V1' : 'DASHBOARD_LAYOUT_V1';
+const DASHBOARD_CUSTOM_LAYOUT_KEY = CLASSIC_DASHBOARD ? 'DASHBOARD_CUSTOM_LAYOUT_CLASSIC_V1' : 'DASHBOARD_CUSTOM_LAYOUT_V2';
 const HIDDEN_WIDGETS_KEY = 'DASHBOARD_HIDDEN_WIDGETS';
 const DEFAULT_CELL_HEIGHT = 40;
-const DEFAULT_HIDDEN_SENSORS = new Set(['none']);
+const DEFAULT_HIDDEN_SENSORS = hbClassic() ? new Set(['hashrate_1m', 'hashrate_10m', 'hashrate_1h', 'vrTemp', 'none']) : new Set(['none']);
 
-const WIDGET_DEFAULTS: WidgetDef[] = [
+const CLASSIC_WIDGET_DEFAULTS: WidgetDef[] = [
+  { id: 'hashrate',    label: 'Hashrate',            x: 0, y: 0,   w: 3,  h: 5,  minW: 2, minH: 3 },
+  { id: 'efficiency',  label: 'Efficiency',          x: 3, y: 0,   w: 3,  h: 5,  minW: 2, minH: 3 },
+  { id: 'shares',      label: 'Shares',              x: 6, y: 0,   w: 3,  h: 5,  minW: 2, minH: 3 },
+  { id: 'bestdiff',    label: 'Best Difficulty',     x: 9, y: 0,   w: 3,  h: 5,  minW: 2, minH: 3 },
+  { id: 'chart',       label: 'Chart',               x: 0, y: 5,   w: 12, h: 0,  minW: 4, minH: 8 },
+  { id: 'power',       label: 'Power',               x: 0, y: 5,   w: 4,  h: 7,  minW: 2, minH: 3 },
+  { id: 'heat',        label: 'Heat',                x: 4, y: 5,   w: 4,  h: 7,  minW: 2, minH: 3 },
+  { id: 'fan',         label: 'Fan',                 x: 8, y: 5,   w: 4,  h: 7,  minW: 2, minH: 3 },
+  { id: 'pool',        label: 'Pool',                x: 0, y: 12,  w: 4,  h: 6,  minW: 2, minH: 3 },
+  { id: 'blockheader', label: 'Block Header',        x: 4, y: 12,  w: 4,  h: 6,  minW: 2, minH: 3 },
+  { id: 'registers',   label: 'Hashrate Registers',  x: 8, y: 12,  w: 4,  h: 6,  minW: 2, minH: 3 },
+  { id: 'misc',        label: 'Misc',                x: 0, y: 18,  w: 4,  h: 6,  minW: 2, minH: 3 },
+];
+
+const MODERN_WIDGET_DEFAULTS: WidgetDef[] = [
   { id: 'hashrate',    label: 'Hashrate',            x: 0, y: 0,  w: 12, h: 12, minW: 2, minH: 3 },
   { id: 'efficiency',  label: 'Efficiency',          x: 0, y: 12, w: 3,  h: 6,  minW: 2, minH: 3 },
   { id: 'shares',      label: 'Shares',              x: 3, y: 12, w: 3,  h: 6,  minW: 2, minH: 3 },
@@ -159,6 +176,8 @@ const WIDGET_DEFAULTS: WidgetDef[] = [
   { id: 'blockheader', label: 'Block Header',        x: 8, y: 26, w: 4,  h: 6,  minW: 2, minH: 3 },
   { id: 'misc',        label: 'Misc',                x: 0, y: 32, w: 12, h: 3,  minW: 2, minH: 2 },
 ];
+
+const WIDGET_DEFAULTS: WidgetDef[] = CLASSIC_DASHBOARD ? CLASSIC_WIDGET_DEFAULTS : MODERN_WIDGET_DEFAULTS;
 
 @Component({
   selector: 'app-home',
@@ -530,7 +549,7 @@ export class HomeComponent implements OnInit, OnDestroy {
     }, this.gridStackEl!.nativeElement);
 
     const savedLayout = this.storageService.getObject(DASHBOARD_LAYOUT_KEY);
-    this.hasCustomLayout = !!savedLayout && this.storageService.getItem('DASHBOARD_CUSTOM_LAYOUT_V2') === '1';
+    this.hasCustomLayout = !!savedLayout && this.storageService.getItem(DASHBOARD_CUSTOM_LAYOUT_KEY) === '1';
     this.grid.load(savedLayout ?? this.getInitialLayout());
 
     setTimeout(() => this.chart?.chart?.resize(), 100);
@@ -555,7 +574,7 @@ export class HomeComponent implements OnInit, OnDestroy {
       if (!this.editMode) return;
       this.ngZone.run(() => {
         this.hasCustomLayout = true;
-        this.storageService.setItem('DASHBOARD_CUSTOM_LAYOUT_V2', '1');
+        this.storageService.setItem(DASHBOARD_CUSTOM_LAYOUT_KEY, '1');
         this.saveLayout();
         this.cd.markForCheck();
       });
@@ -603,7 +622,7 @@ export class HomeComponent implements OnInit, OnDestroy {
 
   public resetLayout(): void {
     this.hasCustomLayout = false;
-    localStorage.removeItem('DASHBOARD_CUSTOM_LAYOUT_V2');
+    localStorage.removeItem(DASHBOARD_CUSTOM_LAYOUT_KEY);
     localStorage.removeItem(DASHBOARD_LAYOUT_KEY);
     localStorage.removeItem(HIDDEN_WIDGETS_KEY);
     this.grid.load(this.getInitialLayout());
@@ -694,6 +713,9 @@ export class HomeComponent implements OnInit, OnDestroy {
   }
 
   private createChartDatasets(yAxisID: 'y' | 'y2'): any[] {
+    if (hbClassic()) {
+      return this.classicCreateChartDatasets(yAxisID);
+    }
     const isY1 = yAxisID === 'y';
     const formControlName = isY1 ? 'chartY1Unit' : 'chartY2Unit';
     const unit = this.form?.get(formControlName)?.value;
@@ -831,6 +853,10 @@ export class HomeComponent implements OnInit, OnDestroy {
   }
 
   private updateChartColors() {
+    if (hbClassic()) {
+      this.classicUpdateChartColors();
+      return;
+    }
     const documentStyle = getComputedStyle(document.documentElement);
     const textColorSecondary = documentStyle.getPropertyValue('--color-text-secondary').trim();
     const surfaceBorder = documentStyle.getPropertyValue('--color-border-content').trim();
@@ -879,6 +905,10 @@ export class HomeComponent implements OnInit, OnDestroy {
   }
 
   private initializeChart() {
+    if (hbClassic()) {
+      this.classicInitializeChart();
+      return;
+    }
     const documentStyle = getComputedStyle(document.documentElement);
     const textColorSecondary = documentStyle.getPropertyValue('--color-text-secondary').trim();
     const surfaceBorder = documentStyle.getPropertyValue('--color-border-content').trim();
@@ -1887,7 +1917,7 @@ export class HomeComponent implements OnInit, OnDestroy {
         this.chartOptions.scales.y.min = this.getMinForLabel(y1Label);
         this.chartOptions.scales.y2.min = this.getMinForLabel(y2Label);
 
-        const zcash = currentInfo.ASICModel === 'BM1746';
+        const zcash = !hbClassic() && currentInfo.ASICModel === 'BM1746';
         this.chartOptions.scales.y.suggestedMax = zcash ? undefined : this.getSuggestedMaxForLabel(y1Label, currentInfo);
         this.chartOptions.scales.y2.suggestedMax = zcash ? undefined : this.getSuggestedMaxForLabel(y2Label, currentInfo);
 
@@ -2119,4 +2149,269 @@ export class HomeComponent implements OnInit, OnDestroy {
 
   readonly milspecEmblem = MILSPEC_EMBLEM;
   readonly milspecHero = MILSPEC_HERO;
+
+private classicCreateChartDatasets(yAxisID: 'y' | 'y2'): any[] {
+    const isY1 = yAxisID === 'y';
+    const formControlName = isY1 ? 'chartY1Unit' : 'chartY2Unit';
+    const unit = this.form?.get(formControlName)?.value;
+    const group = ChartUnitGroups.find(g => g.value === unit);
+    const labels = group?.labels || [];
+    const isScatter = group?.type === 'scatter';
+
+    const showLine = !isScatter;
+    const fill = isY1 && !isScatter;
+    const pointRadius = isScatter ? 3 : 2;
+    const borderWidth = isScatter ? 0 : 1;
+
+    const documentStyle = getComputedStyle(document.documentElement);
+    const textColorSecondary = documentStyle.getPropertyValue('--color-text-secondary').trim() || '#808080';
+    const baseColor = isY1
+      ? (documentStyle.getPropertyValue('--color-primary').trim() || '#F80421')
+      : (documentStyle.getPropertyValue('--chart-axis2-color').trim() || textColorSecondary);
+    const mixColor = documentStyle.getPropertyValue('--color-text-main').trim() || '#ffffff';
+
+    const entries = labels
+      .filter(label => this.isSensorSupported(label, this.latestInfo))
+      .map((labelKey, index) => {
+        const label = CHART_LABELS[labelKey as ChartMetric] ?? labelKey;
+        return {
+          labelKey,
+          label,
+          index,
+          hidden: this.chartHiddenSensors[label] ?? DEFAULT_HIDDEN_SENSORS.has(labelKey)
+        };
+      });
+
+    // Fill one series, not every series in the group: overlapping translucent
+    // fills stack into a solid block. Pick the first *visible* one, so hiding a
+    // series from the legend moves the fill on rather than removing it.
+    const fillIndex = fill ? entries.findIndex(entry => !entry.hidden) : -1;
+
+    return entries.map(({ labelKey, label, index, hidden }) => {
+      const borderColor = (index === 0 || isScatter)
+        ? baseColor
+        : `color-mix(in srgb, ${baseColor} ${100 - index * 15}%, ${mixColor} ${index * 15}%)`;
+      const backgroundColor = `color-mix(in srgb, ${borderColor}, transparent 81%)`;
+
+      return {
+        type: 'line',
+        label,
+        data: this.chartDatasets[labelKey] || (this.chartDatasets[labelKey] = []),
+        fill: index === fillIndex,
+        backgroundColor,
+        borderColor,
+        pointBackgroundColor: borderColor,
+        pointBorderColor: borderColor,
+        tension: 0,
+        showLine,
+        pointRadius,
+        pointHoverRadius: 5,
+        borderWidth,
+        yAxisID,
+        hidden
+      };
+    });
+  }
+
+private classicUpdateChartColors() {
+    const documentStyle = getComputedStyle(document.documentElement);
+    const textColorSecondary = documentStyle.getPropertyValue('--color-text-secondary').trim();
+    const surfaceBorder = documentStyle.getPropertyValue('--color-border-content').trim();
+    const primaryColor = documentStyle.getPropertyValue('--color-primary').trim();
+    const axis2Color = documentStyle.getPropertyValue('--chart-axis2-color').trim() || textColorSecondary;
+
+    this.rebuildChartDatasets();
+
+    // Update chart options
+    if (this.chartOptions) {
+      this.chartOptions.scales.x.ticks.color = textColorSecondary;
+      this.chartOptions.scales.x.grid.color = surfaceBorder;
+      this.chartOptions.scales.y.ticks.color = primaryColor;
+      this.chartOptions.scales.y.grid.color = surfaceBorder;
+      // Match each axis to the colour of the series it scales.
+      this.chartOptions.scales.y2.ticks.color = axis2Color;
+      this.chartOptions.scales.y2.grid.color = surfaceBorder;
+    }
+
+    // Force chart update
+    this.chartOptions = { ...this.chartOptions };
+    this.chartData = { ...this.chartData };
+    this.chart?.chart?.update();
+  }
+
+private classicInitializeChart() {
+    const documentStyle = getComputedStyle(document.documentElement);
+    const textColorSecondary = documentStyle.getPropertyValue('--color-text-secondary').trim();
+    const surfaceBorder = documentStyle.getPropertyValue('--color-border-content').trim();
+    const primaryColor = documentStyle.getPropertyValue('--color-primary').trim();
+    const axis2Color = documentStyle.getPropertyValue('--chart-axis2-color').trim() || textColorSecondary;
+
+    this.chartData = {
+      labels: this.dataLabel,
+      datasets: []
+    };
+    this.rebuildChartDatasets();
+
+    this.chartOptions = {
+      responsive: true,
+      animation: false,
+      maintainAspectRatio: false,
+      onResize: (chart: any, size: { width: number; height: number }) => {
+        this.chartWidth = size.width;
+        const fontSize = Math.max(8, Math.min(12, Math.round(size.width / 50)));
+        const tickFont = { size: fontSize };
+        chart.options.scales.x.ticks.font = tickFont;
+        chart.options.scales.y.ticks.font = tickFont;
+        chart.options.scales.y2.ticks.font = tickFont;
+        // Hide x-axis labels when chart is very short to reclaim space
+        chart.options.scales.x.ticks.display = size.height > 100;
+        this.updateAdaptiveTicks();
+      },
+      plugins: {
+        legend: {
+          display: true,
+          position: 'top',
+          labels: {
+              color: textColorSecondary
+          },
+          onClick: (e: any, legendItem: any, legend: any) => {
+            const index = legendItem.datasetIndex;
+            const ci = legend.chart;
+            if (ci.isDatasetVisible(index)) {
+              ci.hide(index);
+              legendItem.hidden = true;
+            } else {
+              ci.show(index);
+              legendItem.hidden = false;
+            }
+            if (this.chartData.datasets[index]) {
+              this.chartData.datasets[index].hidden = legendItem.hidden;
+              const label = this.chartData.datasets[index].label;
+              if (label) {
+                this.chartHiddenSensors[label] = !!legendItem.hidden;
+                this.storageService.setItem(HOME_CHART_HIDDEN_SENSORS, JSON.stringify(this.chartHiddenSensors));
+              }
+              this.refreshChartFill();
+              ci.update();
+            }
+          }
+        },
+        tooltip: {
+          filter: (tooltipItem: any) => tooltipItem.raw !== null && tooltipItem.raw !== undefined,
+          callbacks: {
+            label: (tooltipItem: any) => {
+              let label = tooltipItem.dataset.label || '';
+              if (label) {
+                return label += ': ' + HomeComponent.cbFormatValue(tooltipItem.raw, label,
+                  {zcash: this.latestInfo?.ASICModel === 'BM1746'});
+              } else {
+                return tooltipItem.raw;
+              }
+            }
+          }
+        },
+      },
+      interaction: {
+        intersect: false,
+        mode: 'index'
+      },
+      scales: {
+        x: {
+          type: 'time',
+          time: {
+            tooltipFormat: 'yyyy-MM-dd HH:mm:ss',
+            displayFormats: {
+              millisecond: 'HH:mm:ss',
+              second: 'HH:mm:ss',
+              minute: 'HH:mm',
+              hour: 'HH:mm',
+            }
+          },
+          ticks: {
+            color: textColorSecondary,
+            autoSkip: false
+          },
+          afterBuildTicks: (axis: any) => {
+            if (!this.currentInterval) return;
+
+            const ticks = [];
+            const start = new Date(axis.min);
+
+            // Align start to the unit boundary (human readable)
+            start.setMilliseconds(0);
+            if (this.currentInterval.unit === 'second') {
+              const s = start.getSeconds();
+              start.setSeconds(s - (s % this.currentInterval.step));
+            } else {
+              start.setSeconds(0);
+              if (this.currentInterval.unit === 'minute') {
+                const m = start.getMinutes();
+                start.setMinutes(m - (m % this.currentInterval.step));
+              } else {
+                start.setMinutes(0);
+                if (this.currentInterval.unit === 'hour') {
+                  const h = start.getHours();
+                  start.setHours(h - (h % this.currentInterval.step));
+                } else {
+                  start.setHours(0);
+                }
+              }
+            }
+
+            let curr = start.getTime();
+            // Start the first tick inside or exactly at the min boundary
+            while (curr < axis.min) curr += this.currentInterval.ms;
+
+            while (curr <= axis.max) {
+              ticks.push({ value: curr });
+              curr += this.currentInterval.ms;
+            }
+            axis.ticks = ticks;
+          },
+          grid: {
+            color: surfaceBorder,
+            drawBorder: false,
+            display: true
+          }
+        },
+        y: {
+          type: 'linear',
+          display: true,
+          position: 'left',
+          ticks: {
+            color: primaryColor,
+            callback: (value: number) => {
+              const y1Dataset = this.chartData?.datasets?.find((d: any) => d.yAxisID === 'y');
+              return y1Dataset?.label ? HomeComponent.cbFormatValue(value, y1Dataset.label, {tickmark: true, zcash: this.latestInfo?.ASICModel === 'BM1746'}) : value.toString();
+            }
+          },
+          grid: {
+            color: surfaceBorder,
+            drawBorder: false
+          },
+          suggestedMax: 0
+        },
+        y2: {
+          type: 'linear',
+          display: true,
+          position: 'right',
+          ticks: {
+            color: axis2Color,
+            callback: (value: number) => {
+              const y2Dataset = this.chartData?.datasets?.find((d: any) => d.yAxisID === 'y2');
+              return y2Dataset?.label ? HomeComponent.cbFormatValue(value, y2Dataset.label, {tickmark: true, zcash: this.latestInfo?.ASICModel === 'BM1746'}) : value.toString();
+            }
+          },
+          grid: {
+            drawOnChartArea: false,
+            color: surfaceBorder
+          },
+          suggestedMax: 80
+        }
+      }
+    };
+
+    this.chartData.labels = this.dataLabel;
+  }
+
 }

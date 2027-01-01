@@ -73,7 +73,7 @@ esp_err_t theme_post_handler(httpd_req_t *req)
     if ((item = cJSON_GetObjectItem(root, "dashboardTheme")) != NULL) {
         if (!cJSON_IsString(item) || item->valuestring == NULL) {
             ESP_LOGW(TAG, "dashboardTheme: expected string, ignoring");
-        } else if (strcmp(item->valuestring, "standard") == 0 || strcmp(item->valuestring, "milspec") == 0) {
+        } else if (strcmp(item->valuestring, "standard") == 0 || strcmp(item->valuestring, "milspec") == 0 || strcmp(item->valuestring, "classic") == 0) {
             nvs_config_set_string(NVS_CONFIG_DASHBOARD_THEME, item->valuestring);
         } else {
             ESP_LOGW(TAG, "dashboardTheme: unknown value, ignoring");

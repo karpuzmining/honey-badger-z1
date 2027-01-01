@@ -1,0 +1,375 @@
+/* Honey Badger Z1 - Canaan-style mil-spec dashboard skin.
+ * Pitch black (#000000), electric blue (#48a2ec) 3px rounded borders,
+ * lime green (#9eff00) corner brackets and monospace telemetry. */
+
+@font-face {
+  font-family: 'Classic Honey Badger Hashrate';
+  src: url('/assets/hb/HoneyBadgerHashrate.ttf') format('truetype');
+  font-weight: 700;
+  font-style: italic;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Classic Black Ops One';
+  src: url('/assets/hb/BlackOpsOne.ttf') format('truetype');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Classic JetBrains Mono';
+  src: url('/assets/hb/JetBrainsMono.ttf') format('truetype');
+  font-weight: 100 800;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root:where([data-theme="classic"]), .theme-dark:where([data-theme="classic"]) {
+  --hb-bg: #000000;
+  --hb-blue: #48a2ec;
+  --hb-lime: #9eff00;
+  --hb-dim: #6fb81a;
+  --hb-amber: #ffb000;
+  --hb-red: #ff5a4d;
+  --hb-mono: 'Classic JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  --hb-stencil: 'Classic Black Ops One', 'Classic JetBrains Mono', monospace;
+  --hb-brackets:
+    linear-gradient(var(--hb-lime), var(--hb-lime)) left top / 9px 2px no-repeat,
+    linear-gradient(var(--hb-lime), var(--hb-lime)) left top / 2px 9px no-repeat,
+    linear-gradient(var(--hb-lime), var(--hb-lime)) right top / 9px 2px no-repeat,
+    linear-gradient(var(--hb-lime), var(--hb-lime)) right top / 2px 9px no-repeat,
+    linear-gradient(var(--hb-lime), var(--hb-lime)) left bottom / 9px 2px no-repeat,
+    linear-gradient(var(--hb-lime), var(--hb-lime)) left bottom / 2px 9px no-repeat,
+    linear-gradient(var(--hb-lime), var(--hb-lime)) right bottom / 9px 2px no-repeat,
+    linear-gradient(var(--hb-lime), var(--hb-lime)) right bottom / 2px 9px no-repeat;
+
+  --color-bg-content: #000000;
+  --color-bg-card: #000000;
+  --color-border-content: #48a2ec;
+  --card-border: #48a2ec;
+  --surface-border: #48a2ec;
+  --color-text-main: #9eff00;
+  --color-text-secondary: #6fb81a;
+  --color-overlay-select-bg: #000000;
+  --color-overlay-select-border: #48a2ec;
+  --color-bg-hover: rgba(72, 162, 236, 0.14);
+  --color-primary: #48a2ec;
+  --color-primary-text: #000000;
+  --chart-axis2-color: #ffb000;
+  --border-radius: 10px;
+  --hb-radius: 12px;
+  --font-family: 'Classic JetBrains Mono', ui-monospace, monospace;
+  --topbar-height: 6.25rem;
+  --card-shadow: none;
+  --color-message-warn-bg: #1a1200;
+  --color-message-warn-text: #ffb000;
+  --color-message-warn-border: #ffb000;
+  --color-message-error-bg: #1a0706;
+  --color-message-error-text: #ff5a4d;
+  --color-message-error-border: #ff5a4d;
+  --color-message-info-bg: #001324;
+  --color-message-info-text: #48a2ec;
+  --color-message-info-border: #48a2ec;
+  --color-message-success-bg: #091a00;
+  --color-message-success-text: #9eff00;
+  --color-message-success-border: #9eff00;
+}
+
+:where(html[data-theme="classic"]) body {
+  background: var(--color-bg-content) !important;
+  color: var(--color-text-main) !important;
+  font-family: var(--hb-mono) !important;
+}
+
+:where(html[data-theme="classic"]) /* Header with badge, :where(html[data-theme="classic"]) stencil title, :where(html[data-theme="classic"]) tagline, :where(html[data-theme="classic"]) and ID plate */
+.layout-topbar {
+  background: #000000 !important;
+  border-bottom: 1px solid rgba(72, 162, 236, 0.35) !important;
+  padding-bottom: 0 !important;
+  position: fixed !important;
+  box-shadow: none !important;
+
+}
+
+:where(html[data-theme="classic"]) .hb-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  text-decoration: none;
+  color: var(--hb-lime);
+}
+
+:where(html[data-theme="classic"]) .hb-brand-badge {
+  width: 56px;
+  height: 56px;
+  object-fit: contain;
+  display: block;
+}
+
+:where(html[data-theme="classic"]) .hb-brand-text {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.05;
+}
+
+:where(html[data-theme="classic"]) .hb-brand-title {
+  font-family: var(--hb-stencil);
+  font-size: 1.75rem;
+  letter-spacing: 0.06em;
+  color: var(--hb-lime);
+  text-shadow: 0 0 1px rgba(158, 255, 0, 0.35);
+}
+
+:where(html[data-theme="classic"]) .hb-brand-tagline {
+  font-family: var(--hb-mono);
+  font-size: 0.7rem;
+  letter-spacing: 0.12em;
+  color: var(--hb-amber);
+  margin-top: 3px;
+}
+
+:where(html[data-theme="classic"]) .hb-plate {
+  display: inline-block;
+  border: 2px solid var(--hb-blue);
+  background: #000000;
+  color: var(--hb-amber);
+  font-family: var(--hb-mono);
+  font-size: 0.72rem;
+  letter-spacing: 0.12em;
+  padding: 5px 10px;
+  text-transform: uppercase;
+}
+
+:where(html[data-theme="classic"]) .hb-warn-text {
+  color: var(--hb-amber);
+  font-weight: 600;
+}
+
+/* Mil-spec cards with 3px blue borders and lime L corner brackets */
+:where(html[data-theme="classic"]) .card {
+  background: #000000 !important;
+  border: 3px solid var(--hb-blue) !important;
+  border-radius: var(--hb-radius) !important;
+  box-shadow: none !important;
+  background-image: var(--hb-brackets) !important;
+  background-origin: padding-box !important;
+  color: var(--hb-lime) !important;
+}
+
+:where(html[data-theme="classic"]) .card h4,
+:where(html[data-theme="classic"]) .card h5,
+:where(html[data-theme="classic"]) .card h6,
+:where(html[data-theme="classic"]) .card .text-lg {
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+
+/* Sidebar mil-spec boxed navigation */
+:where(html[data-theme="classic"]) .layout-sidebar {
+  background: #000000 !important;
+  border-right: 1px solid rgba(72, 162, 236, 0.35) !important;
+}
+
+:where(html[data-theme="classic"]) .layout-menu ul a {
+  border: 2px solid var(--hb-blue) !important;
+  border-radius: 10px !important;
+  margin-bottom: 8px !important;
+  color: var(--hb-lime) !important;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  font-size: 0.82rem;
+
+  &:hover {
+    background: rgba(72, 162, 236, 0.16) !important;
+    color: var(--hb-lime) !important;
+  }
+
+  &.active-route {
+    background: var(--hb-blue) !important;
+    color: #000000 !important;
+    font-weight: 700 !important;
+
+    i, .layout-menuitem-icon {
+      color: #000000 !important;
+    }
+  }
+}
+
+:where(html[data-theme="classic"]) /* Rounded inputs, :where(html[data-theme="classic"]) buttons, :where(html[data-theme="classic"]) and progress bars */
+button,
+:where(html[data-theme="classic"]) input,
+:where(html[data-theme="classic"]) select,
+:where(html[data-theme="classic"]) textarea,
+:where(html[data-theme="classic"]) .rounded,
+:where(html[data-theme="classic"]) .rounded-sm,
+:where(html[data-theme="classic"]) .rounded-md,
+:where(html[data-theme="classic"]) .rounded-lg {
+  border-radius: 10px !important;
+}
+
+:where(html[data-theme="classic"]) input[type="text"],
+:where(html[data-theme="classic"]) input[type="number"],
+:where(html[data-theme="classic"]) input[type="password"],
+:where(html[data-theme="classic"]) select,
+:where(html[data-theme="classic"]) textarea {
+  background: #000000 !important;
+  border: 2px solid var(--hb-blue) !important;
+  color: var(--hb-lime) !important;
+  font-family: var(--hb-mono) !important;
+}
+
+:where(html[data-theme="classic"]) button.btn,
+:where(html[data-theme="classic"]) button[type="submit"] {
+  border: 2px solid var(--hb-blue) !important;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+
+:where(html[data-theme="classic"]) .card,
+:where(html[data-theme="classic"]) [gs-id="chart"] .card {
+  border-radius: var(--hb-radius) !important;
+}
+
+:where(html[data-theme="classic"]) .hb-alert,
+:where(html[data-theme="classic"]) .hb-plate,
+:where(html[data-theme="classic"]) .input-text,
+:where(html[data-theme="classic"]) input,
+:where(html[data-theme="classic"]) select,
+:where(html[data-theme="classic"]) textarea,
+:where(html[data-theme="classic"]) [class*="border-"] [role="combobox"],
+:where(html[data-theme="classic"]) p-dialog .p-dialog {
+  border-radius: 10px !important;
+}
+
+:where(html[data-theme="classic"]) .hb-zcash-logo {
+  width: 42px;
+  height: 42px;
+  margin-left: 4px;
+  display: block;
+  flex: none;
+  object-fit: contain;
+}
+
+:where(html[data-theme="classic"]) .layout-topbar .hb-hostname {
+  position: static;
+  margin: 0 0 0 20px;
+  padding: 5px 12px;
+  border: 2px solid var(--hb-blue);
+  border-radius: 10px;
+  background: #000000;
+  color: var(--hb-lime);
+  line-height: 1.4;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 14rem;
+  flex-shrink: 1;
+  min-width: 0;
+}
+
+@media screen and (max-width: 768px) {
+  :where(html[data-theme="classic"]) .hb-zcash-logo {
+    width: 30px;
+    height: 30px;
+  }
+  :where(html[data-theme="classic"]) .layout-topbar .hb-hostname {
+    margin-left: 6px;
+    padding: 3px 8px;
+  }
+}
+
+/* Original hashrate typography, which differs from the restyled dashboard. */
+@media all {
+  html[data-theme="classic"]:where(html) app-home .zcash-main-hashrate {
+    font-family: 'Classic Honey Badger Hashrate', sans-serif !important;
+    font-size: 36px !important;
+    font-weight: 700 !important;
+    font-style: italic !important;
+    letter-spacing: 0;
+    line-height: 1.1;
+  }
+  html[data-theme="classic"]:where(html) app-home .zcash-main-hashrate-number {
+    width: 2.85em;
+    text-align: right;
+  }
+}
+
+:where(html[data-theme="classic"]) .hb-marker-note { display: none !important; }
+
+:where(html[data-theme="classic"]) {
+  .hb-theme-picker {
+    margin: 16px 0 0;
+    padding: 14px 0 0;
+    border-top: 1px solid rgba(72, 162, 236, 0.35);
+    font-family: var(--hb-mono);
+  }
+  .hb-theme-picker-label {
+    color: var(--hb-lime);
+    font-size: 12px;
+    margin-bottom: 8px;
+    text-transform: uppercase;
+  }
+  .hb-theme-picker-options { display: grid; gap: 6px; }
+  .hb-theme-picker-options button {
+    background: #000;
+    border: 1px solid var(--hb-blue);
+    border-radius: 8px;
+    padding: 7px;
+    color: var(--hb-lime);
+    cursor: pointer;
+    font-family: var(--hb-mono);
+    font-style: normal;
+    font-size: 12px;
+    font-weight: 400;
+    text-transform: none;
+  }
+  .hb-theme-picker-options button[aria-pressed="true"] {
+    background: var(--hb-blue);
+    color: #000;
+  }
+  app-design .hb-theme-picker {
+    margin: 0 0 22px;
+    padding: 0 0 18px;
+    border-top: 0;
+    border-bottom: 1px solid rgba(72, 162, 236, 0.35);
+  }
+  app-design .hb-theme-picker-options {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  app-design .hb-theme-picker-options button { min-width: 110px; }
+}
+
+/* Fit the three choices into the narrow sidebar picker on smaller screens. */
+@media screen and (max-width: 767px) {
+  :where(html:not([data-theme="classic"])) .layout-sidebar .hb-theme-picker {
+    flex-wrap: wrap;
+  }
+  :where(html:not([data-theme="classic"])) .layout-sidebar .hb-theme-picker-options {
+    flex: 1 1 100%;
+  }
+}
+
+@media screen and (max-width: 767px) {
+  html[data-theme="milspec"] .layout-sidebar .hb-theme-picker-options button {
+    padding: 7px 3px;
+    gap: 4px;
+    font-size: 12px;
+    white-space: nowrap;
+    letter-spacing: 0;
+  }
+  html[data-theme="milspec"] .layout-sidebar .hb-theme-picker-options button::before {
+    width: 6px;
+    height: 6px;
+  }
+  :where(html:not([data-theme="classic"])) app-design .hb-theme-picker-options {
+    flex-wrap: wrap;
+  }
+  :where(html:not([data-theme="classic"])) app-design .hb-theme-picker-options button {
+    min-width: 0;
+    flex: 1 1 auto;
+  }
+}
