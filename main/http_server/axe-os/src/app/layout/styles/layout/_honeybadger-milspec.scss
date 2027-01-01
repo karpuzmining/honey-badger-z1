@@ -1,7 +1,7 @@
 /* Mil-Spec alternate dashboard theme for the Honey Badger Z1.
  * Selected by the user on the Theme page or in the sidebar. Everything here is
  * scoped to html[data-theme="milspec"], so the Standard theme is unchanged.
- * Palette taken from the mil-spec mockup: sand, olive drab, near-black, cream, amber. */
+ * Palette: deeper olive drab, stronger khaki, punchier amber, darker near-black background. */
 
 @font-face {
   font-family: 'HB Stencil';
@@ -95,60 +95,60 @@ app-design .hb-theme-picker-options button { min-width: 130px; padding: 8px 14px
 $mil: 'html[data-theme="milspec"]';
 
 #{$mil} {
-  --hb-bg: #141610;
-  --hb-blue: #C9B48A;
-  --hb-red: #E0BE70;
-  --hb-muted: #C3BBA3;
-  --hb-line: #555A40;
-  --hb-panel: #252A1C;
-  --hb-sand: #C9B48A;
-  --hb-amber: #E0BE70;
-  --hb-cream: #F0EDDF;
+  --hb-bg: #0A0C07;
+  --hb-blue: #D4B04A;
+  --hb-red: #F0B429;
+  --hb-muted: #D4C89A;
+  --hb-line: #6E7C3C;
+  --hb-panel: #1A2410;
+  --hb-sand: #D4B04A;
+  --hb-amber: #F0B429;
+  --hb-cream: #F8F4E4;
   --hb-fault: #C96A5B;
   --hb-display: 'HB Stencil', sans-serif;
   --hb-text: 'HB Condensed', sans-serif;
   --hb-mono: 'HB Mono', monospace;
 
-  --color-bg-content: #141610;
-  --color-bg-card: #252A1C;
-  --color-border-content: #4E543C;
-  --card-border: #4E543C;
-  --surface-border: #4E543C;
-  --color-text-main: #F0EDDF;
-  --color-text-secondary: #C3BBA3;
-  --color-overlay-select-bg: #171A12;
-  --color-overlay-select-border: #62664C;
-  --color-bg-hover: rgba(201, 180, 138, 0.14);
-  --color-primary: #C9B48A !important;
+  --color-bg-content: #0A0C07;
+  --color-bg-card: #1A2410;
+  --color-border-content: #667438;
+  --card-border: #667438;
+  --surface-border: #667438;
+  --color-text-main: #F8F4E4;
+  --color-text-secondary: #D4C89A;
+  --color-overlay-select-bg: #10140B;
+  --color-overlay-select-border: #748444;
+  --color-bg-hover: rgba(212, 176, 74, 0.14);
+  --color-primary: #D4B04A !important;
   --color-primary-text: #111111;
   --border-radius: 0px;
   --hb-radius: 0px;
   --font-family: 'HB Condensed', sans-serif;
-  --slider-bg: #15170F;
+  --slider-bg: #0E120A;
   --color-message-warn-bg: #2A1A16;
   --color-message-warn-text: #C96A5B;
   --color-message-warn-border: #7A443B;
   --color-message-error-bg: #2A1A16;
   --color-message-error-text: #C96A5B;
   --color-message-error-border: #C96A5B;
-  --color-message-info-bg: #2D3422;
-  --color-message-info-text: #C9B48A;
-  --color-message-info-border: #707456;
-  --color-message-success-bg: #2D3422;
-  --color-message-success-text: #C9B48A;
-  --color-message-success-border: #707456;
+  --color-message-info-bg: #263414;
+  --color-message-info-text: #D4B04A;
+  --color-message-info-border: #7E8C4A;
+  --color-message-success-bg: #263414;
+  --color-message-success-text: #D4B04A;
+  --color-message-success-border: #7E8C4A;
 }
 
 #{$mil}, #{$mil} body {
-  background-color: #141610 !important;
-  color: #F0EDDF !important;
+  background-color: #0A0C07 !important;
+  color: #F8F4E4 !important;
   font-family: 'HB Condensed', sans-serif !important;
 }
 #{$mil} body {
   font-size: 17px;
   background-image:
-    linear-gradient(rgba(201, 180, 138, 0.035) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(201, 180, 138, 0.035) 1px, transparent 1px) !important;
+    linear-gradient(rgba(212, 176, 74, 0.035) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(212, 176, 74, 0.035) 1px, transparent 1px) !important;
   background-size: 32px 32px !important;
 }
 #{$mil} .layout-main-container,
@@ -168,7 +168,7 @@ $mil: 'html[data-theme="milspec"]';
 
 /* Top bar: sand plate */
 #{$mil} .layout-topbar {
-  background: #C9B48A !important;
+  background: #D4B04A !important;
   border-bottom: 4px solid #111111 !important;
   color: #111111;
 }
@@ -182,7 +182,7 @@ $mil: 'html[data-theme="milspec"]';
 }
 #{$mil} .hb-brand-text {
   padding-left: 15px;
-  border-left: 1px solid #6e6349;
+  border-left: 1px solid #6A5A2A;
 }
 #{$mil} .hb-brand-title {
   font-size: 28px;
@@ -195,16 +195,16 @@ $mil: 'html[data-theme="milspec"]';
   font-weight: 600;
   font-size: 10px;
   letter-spacing: 0.25px;
-  color: #302F25;
+  color: #2A2614;
 }
 #{$mil} .layout-topbar .layout-topbar-button {
   background: transparent !important;
-  border: 1px solid #4c4737 !important;
+  border: 1px solid #5A4E28 !important;
   color: #111111 !important;
 }
 #{$mil} .layout-topbar .hb-hostname {
   background: transparent;
-  border: 1px solid #4c4737;
+  border: 1px solid #5A4E28;
   color: #111111;
   font-family: 'HB Mono', monospace;
   font-style: normal;
@@ -215,21 +215,21 @@ $mil: 'html[data-theme="milspec"]';
 #{$mil} .hb-plate {
   font-family: 'HB Mono', monospace;
   font-size: 10px;
-  color: #302F25;
+  color: #2A2614;
   font-weight: 600;
   letter-spacing: 0;
 }
 #{$mil} .hb-icon-btn {
-  background: #252A1C;
-  border: 1px solid #252A1C;
-  color: #F0EDDF;
+  background: #1A2410;
+  border: 1px solid #1A2410;
+  color: #F8F4E4;
 }
-#{$mil} .hb-icon-blue, #{$mil} .hb-icon-blue * { color: #E0BE70 !important; }
+#{$mil} .hb-icon-blue, #{$mil} .hb-icon-blue * { color: #F0B429 !important; }
 
 /* Sidebar */
 #{$mil} .layout-sidebar {
-  background: #1C1F16 !important;
-  border: 1px solid #555A40 !important;
+  background: #12180C !important;
+  border: 1px solid #6E7C3C !important;
 }
 #{$mil} .layout-menu ul a,
 #{$mil} .layout-menu a {
@@ -238,40 +238,40 @@ $mil: 'html[data-theme="milspec"]';
   font-weight: 600 !important;
   font-style: normal !important;
   letter-spacing: 0.8px;
-  color: #E4DEC9 !important;
+  color: #EFE6C8 !important;
   border-left: 3px solid transparent !important;
 }
 #{$mil} .layout-menu ul a:hover {
-  background: #343B27 !important;
-  color: #F0EDDF !important;
+  background: #2A3A16 !important;
+  color: #F8F4E4 !important;
 }
 #{$mil} .layout-menu ul a.active-route {
-  background: #C9B48A !important;
+  background: #D4B04A !important;
   color: #111111 !important;
   border-left-color: #111111 !important;
 }
 #{$mil} .layout-menu ul a.active-route i,
 #{$mil} .layout-menu ul a.active-route .layout-menuitem-icon { color: #111111 !important; }
-#{$mil} .layout-menu .menu-separator { border-top-color: #555A40; }
+#{$mil} .layout-menu .menu-separator { border-top-color: #6E7C3C; }
 
 #{$mil} .hb-theme-picker {
   margin-top: 16px;
   padding: 12px 10px;
-  border: 1px dashed #77785A;
-  background: #252A1C;
+  border: 1px dashed #8A9458;
+  background: #1A2410;
 }
 #{$mil} .hb-theme-picker-label {
   font: 600 11px 'HB Mono', monospace;
   text-transform: uppercase;
   letter-spacing: 1px;
-  color: #C9B48A;
+  color: #D4B04A;
 }
 #{$mil} .hb-theme-picker-options button {
   cursor: pointer;
   padding: 7px 8px;
-  border: 1px solid #60644B;
-  background: #171A12;
-  color: #E4DEC9;
+  border: 1px solid #6E7C40;
+  background: #10140B;
+  color: #EFE6C8;
   font: 600 16px 'HB Condensed', sans-serif;
   font-style: normal;
   text-transform: uppercase;
@@ -289,23 +289,23 @@ $mil: 'html[data-theme="milspec"]';
   flex: none;
 }
 #{$mil} .hb-theme-picker-options button[aria-pressed="true"] {
-  background: #C9B48A;
+  background: #D4B04A;
   color: #111111;
-  border-color: #C9B48A;
+  border-color: #D4B04A;
 }
 #{$mil} .hb-theme-picker-options button[aria-pressed="true"]::before {
   background: #111111;
-  box-shadow: inset 0 0 0 2px #C9B48A;
+  box-shadow: inset 0 0 0 2px #D4B04A;
 }
 #{$mil} app-design .hb-theme-picker-options button { justify-content: center; }
 
 /* Cards with corner brackets */
 #{$mil} .card {
   position: relative;
-  background: #252A1C !important;
-  border: 1px solid #4E543C !important;
+  background: #1A2410 !important;
+  border: 1px solid #667438 !important;
   box-shadow: none !important;
-  color: #F0EDDF !important;
+  color: #F8F4E4 !important;
 }
 #{$mil} .grid-stack-item-content { overflow: visible; }
 #{$mil} .card::after {
@@ -315,20 +315,20 @@ $mil: 'html[data-theme="milspec"]';
   pointer-events: none;
   z-index: 4;
   background:
-    linear-gradient(#C9B48A, #C9B48A) left top / 13px 2px no-repeat,
-    linear-gradient(#C9B48A, #C9B48A) left top / 2px 13px no-repeat,
-    linear-gradient(#C9B48A, #C9B48A) right top / 13px 2px no-repeat,
-    linear-gradient(#C9B48A, #C9B48A) right top / 2px 13px no-repeat,
-    linear-gradient(#C9B48A, #C9B48A) left bottom / 13px 2px no-repeat,
-    linear-gradient(#C9B48A, #C9B48A) left bottom / 2px 13px no-repeat,
-    linear-gradient(#C9B48A, #C9B48A) right bottom / 13px 2px no-repeat,
-    linear-gradient(#C9B48A, #C9B48A) right bottom / 2px 13px no-repeat;
+    linear-gradient(#D4B04A, #D4B04A) left top / 13px 2px no-repeat,
+    linear-gradient(#D4B04A, #D4B04A) left top / 2px 13px no-repeat,
+    linear-gradient(#D4B04A, #D4B04A) right top / 13px 2px no-repeat,
+    linear-gradient(#D4B04A, #D4B04A) right top / 2px 13px no-repeat,
+    linear-gradient(#D4B04A, #D4B04A) left bottom / 13px 2px no-repeat,
+    linear-gradient(#D4B04A, #D4B04A) left bottom / 2px 13px no-repeat,
+    linear-gradient(#D4B04A, #D4B04A) right bottom / 13px 2px no-repeat,
+    linear-gradient(#D4B04A, #D4B04A) right bottom / 2px 13px no-repeat;
 }
 #{$mil} .card h4,
 #{$mil} .card h5,
 #{$mil} .card .text-lg,
 #{$mil} .hb-chart-title {
-  color: #C9B48A !important;
+  color: #D4B04A !important;
   font-size: 18px;
   letter-spacing: 0.2px;
 }
@@ -339,57 +339,57 @@ $mil: 'html[data-theme="milspec"]';
 
 /* Hero */
 #{$mil} .hb-hero {
-  background: #23271A !important;
-  border: 1px solid #77704F !important;
+  background: #16200E !important;
+  border: 1px solid #8A7A3A !important;
 }
 #{$mil} .hb-hero-art {
   position: relative;
-  border-right: 1px solid #555A40;
-  background-color: #343B25;
+  border-right: 1px solid #6E7C3C;
+  background-color: #2C3C16;
   background-image:
-    linear-gradient(rgba(201, 180, 138, 0.10) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(201, 180, 138, 0.10) 1px, transparent 1px);
+    linear-gradient(rgba(212, 176, 74, 0.10) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(212, 176, 74, 0.10) 1px, transparent 1px);
   background-size: 20px 20px;
   padding: 24px;
 }
 #{$mil} .hb-hero-art img.hb-hero-emblem {
-  width: min(330px, 86%);
+  width: min(360px, 94%);
   height: auto;
-  aspect-ratio: 1;
+  aspect-ratio: auto;
   object-fit: contain;
 }
 #{$mil} .hb-hero-title {
-  border-bottom: 2px solid #C9B48A;
+  border-bottom: 2px solid #D4B04A;
 }
 #{$mil} .hb-hero-wordmark { display: none !important; }
 #{$mil} .hb-hero-stencil {
   display: block;
   font: 400 47px/1 'HB Stencil', sans-serif;
   letter-spacing: 1px;
-  color: #F0EDDF;
+  color: #F8F4E4;
   white-space: nowrap;
 }
-#{$mil} .hb-hero-stencil i { font-style: normal; color: #C9B48A; }
+#{$mil} .hb-hero-stencil i { font-style: normal; color: #D4B04A; }
 #{$mil} .hb-run {
   font-family: 'HB Mono', monospace;
   font-style: normal;
   font-weight: 600;
   font-size: 15px;
   padding: 8px 13px;
-  border: 1px solid #8D9670;
-  background: #3D452B;
-  color: #F0EDDF;
+  border: 1px solid #9AAA58;
+  background: #35481C;
+  color: #F8F4E4;
   letter-spacing: 1px;
 }
-#{$mil} .hb-dot { background: #B4BE83; box-shadow: none; }
+#{$mil} .hb-dot { background: #B7C85A; box-shadow: none; }
 #{$mil} .hb-hash-label {
   font-family: 'HB Stencil', sans-serif;
   font-style: normal;
   font-weight: 400;
   font-size: 21px;
-  color: #C9B48A;
+  color: #D4B04A;
 }
-#{$mil} .hb-error { color: #C3BBA3; text-transform: uppercase; letter-spacing: 0.5px; }
+#{$mil} .hb-error { color: #D4C89A; text-transform: uppercase; letter-spacing: 0.5px; }
 #{$mil} .hb-error b {
   color: #C96A5B;
   font-family: 'HB Mono', monospace;
@@ -402,27 +402,27 @@ $mil: 'html[data-theme="milspec"]';
   font-size: 124px !important;
   letter-spacing: -7px;
   line-height: 1;
-  color: #E0BE70 !important;
+  color: #F0B429 !important;
 }
 #{$mil} .hb-unit {
   font-family: 'HB Mono', monospace;
   font-style: normal;
   font-weight: 600;
   font-size: 30px;
-  color: #F0EDDF;
+  color: #F8F4E4;
 }
-#{$mil} .hb-expected { color: #C3BBA3; text-transform: uppercase; letter-spacing: 0.6px; }
+#{$mil} .hb-expected { color: #D4C89A; text-transform: uppercase; letter-spacing: 0.6px; }
 #{$mil} .hb-expected b {
-  color: #F0EDDF;
+  color: #F8F4E4;
   font-family: 'HB Mono', monospace;
   font-style: normal;
   font-weight: 600;
   font-size: 18px;
 }
-#{$mil} .hb-averages { border-color: #555A40; }
-#{$mil} .hb-avg + .hb-avg { border-left-color: #555A40; }
+#{$mil} .hb-averages { border-color: #6E7C3C; }
+#{$mil} .hb-avg + .hb-avg { border-left-color: #6E7C3C; }
 #{$mil} .hb-avg span {
-  color: #C3BBA3;
+  color: #D4C89A;
   font: 600 11px 'HB Mono', monospace;
   text-transform: uppercase;
 }
@@ -432,15 +432,15 @@ $mil: 'html[data-theme="milspec"]';
   font-weight: 600;
   font-size: 20px;
   letter-spacing: -0.6px;
-  color: #F0EDDF;
+  color: #F8F4E4;
 }
-#{$mil} .hb-pool-credit { color: #C3BBA3; text-transform: uppercase; letter-spacing: 0.5px; }
+#{$mil} .hb-pool-credit { color: #D4C89A; text-transform: uppercase; letter-spacing: 0.5px; }
 #{$mil} .hb-pool-credit b {
   font-family: 'HB Mono', monospace;
   font-style: normal;
   font-weight: 600;
   font-size: 18px;
-  color: #C9B48A;
+  color: #D4B04A;
 }
 
 /* Numbers */
@@ -452,55 +452,55 @@ $mil: 'html[data-theme="milspec"]';
   font-weight: 600 !important;
   font-size: 36px !important;
   letter-spacing: -1.5px;
-  color: #F0EDDF !important;
+  color: #F8F4E4 !important;
 }
 #{$mil} .hb-unit-small {
   font-family: 'HB Condensed', sans-serif;
   font-style: normal;
-  color: #C3BBA3;
+  color: #D4C89A;
 }
-#{$mil} .text-secondary { color: #C3BBA3 !important; }
-#{$mil} .text-primary { color: #F0EDDF !important; }
+#{$mil} .text-secondary { color: #D4C89A !important; }
+#{$mil} .text-primary { color: #F8F4E4 !important; }
 
 #{$mil} .hb-tag {
-  border: 1px solid #707456;
-  background: #343B25;
-  color: #E4DEC9;
+  border: 1px solid #7E8C4A;
+  background: #2C3C16;
+  color: #EFE6C8;
   text-transform: uppercase;
   letter-spacing: 0.4px;
   font-family: 'HB Condensed', sans-serif;
 }
 
-#{$mil} app-progressbar .bg-progressbar-value { background: #C9B48A !important; }
-#{$mil} app-progressbar .bg-progressbar { background: #15170F !important; border: 1px solid #111; }
-#{$mil} app-progressbar.hb-red-bar .bg-progressbar-value { background: #E0BE70 !important; }
+#{$mil} app-progressbar .bg-progressbar-value { background: #D4B04A !important; }
+#{$mil} app-progressbar .bg-progressbar { background: #0E120A !important; border: 1px solid #111; }
+#{$mil} app-progressbar.hb-red-bar .bg-progressbar-value { background: #F0B429 !important; }
 
 #{$mil} .text-green-500, #{$mil} .text-green-800, #{$mil} .text-yellow-500,
-#{$mil} .text-orange-500, #{$mil} .text-orange-600, #{$mil} .text-amber-500 { color: #C9B48A !important; }
+#{$mil} .text-orange-500, #{$mil} .text-orange-600, #{$mil} .text-amber-500 { color: #D4B04A !important; }
 #{$mil} .bg-green-500, #{$mil} .bg-amber-500, #{$mil} .bg-green-100, #{$mil} .bg-yellow-100 {
-  background: #2D3422 !important;
-  color: #C9B48A !important;
+  background: #263414 !important;
+  color: #D4B04A !important;
 }
-#{$mil} .bg-green-500, #{$mil} .bg-amber-500 { border-color: #707456; }
+#{$mil} .bg-green-500, #{$mil} .bg-amber-500 { border-color: #7E8C4A; }
 #{$mil} [class*="bg-yellow"], #{$mil} [class*="bg-amber"], #{$mil} [class*="bg-green"], #{$mil} [class*="bg-orange"] {
-  background: #2D3422 !important;
-  background-color: #2D3422 !important;
-  color: #C9B48A !important;
-  border-color: #707456 !important;
+  background: #263414 !important;
+  background-color: #263414 !important;
+  color: #D4B04A !important;
+  border-color: #7E8C4A !important;
 }
 #{$mil} [class*="text-yellow"], #{$mil} [class*="text-amber"], #{$mil} [class*="text-green"],
-#{$mil} [class*="text-orange"], #{$mil} [class*="text-lime"] { color: #C9B48A !important; }
+#{$mil} [class*="text-orange"], #{$mil} [class*="text-lime"] { color: #D4B04A !important; }
 
 #{$mil} input[type="text"], #{$mil} input[type="number"], #{$mil} input[type="password"],
 #{$mil} select, #{$mil} textarea {
-  background: #171A12 !important;
-  border: 1px solid #62664C !important;
-  color: #F0EDDF !important;
+  background: #10140B !important;
+  border: 1px solid #748444 !important;
+  color: #F8F4E4 !important;
   font-family: 'HB Condensed', sans-serif !important;
 }
 
-#{$mil} [gs-id="misc"] .card { background: #1C1F16 !important; }
-#{$mil} [gs-id="misc"] .card > div { border-left-color: #555A40; }
+#{$mil} [gs-id="misc"] .card { background: #12180C !important; }
+#{$mil} [gs-id="misc"] .card > div { border-left-color: #6E7C3C; }
 
 /* Power and heat icon tints: shift the red/blue icons toward sand and amber. */
 #{$mil} .hb-lcd-icon { filter: sepia(0.6) saturate(0.7) hue-rotate(5deg) brightness(1.05); }
@@ -531,7 +531,7 @@ $mil: 'html[data-theme="milspec"]';
   #{$mil} .hb-brand-title { display: block; font-size: 23px; }
   #{$mil} .hb-brand-tagline { font-size: 8.6px; letter-spacing: 0; }
   #{$mil} .hb-zcash-logo { grid-column: 3; grid-row: 1; width: 34px; height: 34px; }
-  #{$mil} .hb-top-actions { border-top: 1px solid #756A50; }
+  #{$mil} .hb-top-actions { border-top: 1px solid #8A7840; }
   #{$mil} .hb-plate { font-size: 12px; }
   #{$mil} .layout-menu ul a { font-size: 15px !important; letter-spacing: 0.2px; border-left: 0 !important; }
   #{$mil} .layout-sidebar .hb-theme-picker {
@@ -549,7 +549,7 @@ $mil: 'html[data-theme="milspec"]';
   #{$mil} .hb-hero-art img.hb-hero-emblem { width: 150px; }
   #{$mil} .hb-hero-stencil { font-size: 23px; letter-spacing: 0; }
   #{$mil} .hb-run { font-size: 13px; padding: 6px 10px; }
-  #{$mil} .hb-hash-head { border-top: 2px solid #C9B48A; }
+  #{$mil} .hb-hash-head { border-top: 2px solid #D4B04A; }
   #{$mil} .hb-hash-label { font-size: 18px; }
   #{$mil} .zcash-main-hashrate { font-size: 64px !important; letter-spacing: -3.5px; }
   #{$mil} .hb-unit { font-size: 20px; }
@@ -564,15 +564,15 @@ $mil: 'html[data-theme="milspec"]';
 
 /* Card readouts: monospace, upright, flat olive boxes. */
 #{$mil} .zcash-dashboard .hb-power-box {
-  border-color: #656347;
-  background: #302F22 !important;
+  border-color: #7A7040;
+  background: #2C2A16 !important;
 }
 #{$mil} .zcash-dashboard .hb-power-output {
-  border-color: #566044;
-  background: #2D3422 !important;
+  border-color: #647238;
+  background: #263414 !important;
 }
 #{$mil} .zcash-dashboard .hb-power-label {
-  color: #F0EDDF !important;
+  color: #F8F4E4 !important;
   font-family: 'HB Condensed', sans-serif !important;
   text-transform: uppercase;
   letter-spacing: 0.45px;
@@ -605,13 +605,13 @@ $mil: 'html[data-theme="milspec"]';
   font-weight: 600;
   font-size: 17px;
   letter-spacing: -0.3px;
-  color: #F0EDDF;
+  color: #F8F4E4;
 }
 #{$mil} .zcash-dashboard .card .hb-heat-content h6.hb-metric-line > span:last-child {
-  color: #C9B48A;
+  color: #D4B04A;
   font-size: 22px;
 }
-#{$mil} .zcash-dashboard .card .hb-heat-vr h6.hb-metric-line > span:last-child { color: #E0BE70; }
+#{$mil} .zcash-dashboard .card .hb-heat-vr h6.hb-metric-line > span:last-child { color: #F0B429; }
 #{$mil} .zcash-dashboard .hb-danger { color: #C96A5B; }
 #{$mil} .zcash-dashboard [gs-id="blockheader"] .card > .flex > div.cursor-pointer,
 #{$mil} .zcash-dashboard .hb-block-amount {
@@ -621,7 +621,7 @@ $mil: 'html[data-theme="milspec"]';
   font-size: 18px;
 }
 #{$mil} .zcash-dashboard :is([gs-id="pool"], [gs-id="blockheader"], [gs-id="registers"]) > .grid-stack-item-content > .card > .flex {
-  border-bottom: 1px dashed #494E37;
+  border-bottom: 1px dashed #566434;
   font-family: 'HB Mono', monospace;
   font-size: 13px;
 }
@@ -651,8 +651,8 @@ $mil: 'html[data-theme="milspec"]';
   place-items: center;
   width: 66px;
   height: 66px;
-  border: 1px solid #62664C;
-  color: #C9B48A;
+  border: 1px solid #748444;
+  color: #D4B04A;
 }
 #{$mil} .zcash-dashboard .hb-fan-icon svg { width: 46px; height: 46px; }
 

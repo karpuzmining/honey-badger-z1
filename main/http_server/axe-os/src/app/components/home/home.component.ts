@@ -1,4 +1,4 @@
-import { DashboardThemeService, MILSPEC_EMBLEM } from 'src/app/services/dashboard-theme.service';
+import { DashboardThemeService, MILSPEC_EMBLEM, MILSPEC_HERO } from 'src/app/services/dashboard-theme.service';
 import { Component, OnInit, ViewChild, Input, OnDestroy, ElementRef, HostListener, effect, NgZone, ChangeDetectionStrategy, ChangeDetectorRef } from '@angular/core';
 import { map, Observable, shareReplay, Subscription, switchMap, tap, first, Subject, takeUntil, BehaviorSubject, filter, combineLatest, finalize, catchError, of, startWith } from 'rxjs';
 import { HttpErrorResponse } from '@angular/common/http';
@@ -98,7 +98,7 @@ const hbGlowPlugin = {
     ctx.save();
     if (hbMilspec()) {
       const r = chart.width < 500 ? 7 : 9;
-      ctx.strokeStyle = '#E0BE70';
+      ctx.strokeStyle = '#F0B429';
       ctx.lineWidth = 1.5;
       ctx.beginPath();
       ctx.arc(point.x, point.y, r, 0, Math.PI * 2);
@@ -111,7 +111,7 @@ const hbGlowPlugin = {
       ctx.stroke();
       ctx.beginPath();
       ctx.arc(point.x, point.y, 3, 0, Math.PI * 2);
-      ctx.fillStyle = '#F0EDDF';
+      ctx.fillStyle = '#F8F4E4';
       ctx.fill();
       ctx.restore();
       return;
@@ -719,12 +719,12 @@ export class HomeComponent implements OnInit, OnDestroy {
 
     const mil = hbMilspec();
     const muted: Record<string, { color: string; dash?: number[] }> = mil ? {
-      hashrate_1m: { color: '#82906A', dash: [5, 4] },
-      hashrate_10m: { color: '#C9B48A' },
-      hashrate_1h: { color: '#8D8974', dash: [2, 4] },
-      asicTemp: { color: '#A3B182' },
-      asicTemp2: { color: '#8F9C74', dash: [6, 4] },
-      vrTemp: { color: '#B8A58E', dash: [6, 4] },
+      hashrate_1m: { color: '#8EAA4E', dash: [5, 4] },
+      hashrate_10m: { color: '#D4B04A' },
+      hashrate_1h: { color: '#B0A46A', dash: [2, 4] },
+      asicTemp: { color: '#A8C060' },
+      asicTemp2: { color: '#8EAE52', dash: [6, 4] },
+      vrTemp: { color: '#D0A060', dash: [6, 4] },
     } : {
       hashrate_1m: { color: '#668B99', dash: [5, 4] },
       hashrate_10m: { color: '#96938E' },
@@ -733,12 +733,12 @@ export class HomeComponent implements OnInit, OnDestroy {
       asicTemp2: { color: '#7A9BAA', dash: [6, 4] },
       vrTemp: { color: '#8D78A8', dash: [6, 4] },
     };
-    const fallbackMuted = mil ? ['#82906A', '#C9B48A', '#8D8974', '#A3B182', '#B8A58E'] : ['#668B99', '#96938E', '#666666', '#4D8496', '#8D78A8'];
+    const fallbackMuted = mil ? ['#8EAA4E', '#D4B04A', '#B0A46A', '#A8C060', '#D0A060'] : ['#668B99', '#96938E', '#666666', '#4D8496', '#8D78A8'];
 
     return entries.map(({ labelKey, label, index, hidden }) => {
       const main = isY1 && index === 0 && !isScatter;
       const style = muted[labelKey] ?? { color: fallbackMuted[index % fallbackMuted.length] };
-      const borderColor = main ? (mil ? '#E0BE70' : '#F80421') : style.color;
+      const borderColor = main ? (mil ? '#F0B429' : '#F80421') : style.color;
       const data = this.chartDatasets[labelKey] || (this.chartDatasets[labelKey] = []);
 
       return {
@@ -749,7 +749,7 @@ export class HomeComponent implements OnInit, OnDestroy {
         fill: main,
         backgroundColor: main ? (context: any) => this.redAreaGradient(context) : 'transparent',
         borderColor,
-        pointBackgroundColor: main ? (mil ? '#F0EDDF' : '#FF5270') : borderColor,
+        pointBackgroundColor: main ? (mil ? '#F8F4E4' : '#FF5270') : borderColor,
         pointBorderColor: borderColor,
         tension: 0,
         showLine,
@@ -771,7 +771,7 @@ export class HomeComponent implements OnInit, OnDestroy {
   private redAreaGradient(context: any): any {
     const chart = context.chart;
     const area = chart.chartArea;
-    if (!area) return hbMilspec() ? 'rgba(224, 190, 112, 0.16)' : 'rgba(248, 4, 33, 0.18)';
+    if (!area) return hbMilspec() ? 'rgba(240, 180, 41, 0.22)' : 'rgba(248, 4, 33, 0.18)';
     let top = area.bottom;
     try {
       const meta = chart.getDatasetMeta(context.datasetIndex);
@@ -782,8 +782,8 @@ export class HomeComponent implements OnInit, OnDestroy {
     if (top >= area.bottom) top = area.top;
     const gradient = chart.ctx.createLinearGradient(0, top, 0, area.bottom);
     if (hbMilspec()) {
-      gradient.addColorStop(0, 'rgba(224, 190, 112, 0.18)');
-      gradient.addColorStop(1, 'rgba(224, 190, 112, 0.12)');
+      gradient.addColorStop(0, 'rgba(240, 180, 41, 0.28)');
+      gradient.addColorStop(1, 'rgba(240, 180, 41, 0.10)');
       return gradient;
     }
     gradient.addColorStop(0, 'rgba(248, 4, 33, 0.46)');
@@ -841,8 +841,8 @@ export class HomeComponent implements OnInit, OnDestroy {
 
     // Update chart options
     if (this.chartOptions) {
-      const tick = hbMilspec() ? '#C6BEA6' : '#969696';
-      const grid = hbMilspec() ? '#505540' : surfaceBorder;
+      const tick = hbMilspec() ? '#D8CDA4' : '#969696';
+      const grid = hbMilspec() ? '#5E6C36' : surfaceBorder;
       this.chartOptions.scales.x.ticks.color = tick;
       this.chartOptions.scales.x.grid.color = grid;
       this.chartOptions.scales.y.ticks.color = tick;
@@ -851,7 +851,7 @@ export class HomeComponent implements OnInit, OnDestroy {
       this.chartOptions.scales.y2.ticks.color = tick;
       this.chartOptions.scales.y2.grid.color = grid;
       if (this.chartOptions.plugins?.legend?.labels) {
-        this.chartOptions.plugins.legend.labels.color = hbMilspec() ? '#C6BEA6' : '#A0A0A0';
+        this.chartOptions.plugins.legend.labels.color = hbMilspec() ? '#D8CDA4' : '#A0A0A0';
       }
     }
 
@@ -923,7 +923,7 @@ export class HomeComponent implements OnInit, OnDestroy {
                   const main = !!ds.hbMain;
                   return {
                     ...item,
-                    fontColor: hbMilspec() ? (main ? '#F0EDDF' : '#C6BEA6') : (main ? '#FFFFFF' : '#A0A0A0'),
+                    fontColor: hbMilspec() ? (main ? '#F8F4E4' : '#D8CDA4') : (main ? '#FFFFFF' : '#A0A0A0'),
                     lineWidth: main ? 4 : 1.5,
                     strokeStyle: ds.borderColor,
                     fillStyle: ds.borderColor,
@@ -2118,4 +2118,5 @@ export class HomeComponent implements OnInit, OnDestroy {
   }
 
   readonly milspecEmblem = MILSPEC_EMBLEM;
+  readonly milspecHero = MILSPEC_HERO;
 }

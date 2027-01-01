@@ -6,6 +6,7 @@ export type DashboardTheme = 'standard' | 'milspec';
 
 export const DASHBOARD_THEME_KEY = 'hb-dashboard-theme';
 export const MILSPEC_EMBLEM = 'assets/hb/milspec-emblem.webp';
+export const MILSPEC_HERO = 'assets/hb/milspec-hero.webp';
 
 /**
  * Dashboard look: "standard" (the default Honey Badger dashboard) or "milspec".
