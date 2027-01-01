@@ -749,3 +749,14 @@ app-progressbar.hb-red-bar .bg-progressbar-value {
   color: #62D6F9 !important;
 }
 .ansi-green, .ansi-yellow { color: #62D6F9 !important; }
+
+/* Standard theme: between 1200px and 1359px the efficiency card is a narrow
+   quarter column, and the Expected/Average readouts ran past its edge. */
+@media screen and (min-width: 1200px) and (max-width: 1359px) {
+  html:not([data-theme="milspec"]) .grid-stack.hb-responsive-grid > [gs-id="efficiency"] .card {
+    padding-left: 14px !important;
+    padding-right: 14px !important;
+  }
+  html:not([data-theme="milspec"]) [gs-id="efficiency"] .hb-eff-details { gap: 6px; }
+  html:not([data-theme="milspec"]) [gs-id="efficiency"] .hb-eff-details .hb-mid { font-size: 17px; }
+}

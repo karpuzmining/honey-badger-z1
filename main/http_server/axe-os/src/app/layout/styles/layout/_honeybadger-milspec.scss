@@ -664,3 +664,29 @@ $mil: 'html[data-theme="milspec"]';
 }
 #{$mil} .zcash-dashboard [gs-id="pool"] app-dropdown.w-28 { width: 8.5rem !important; }
 #{$mil} .zcash-dashboard [gs-id="pool"] app-dropdown { font-family: 'HB Condensed', sans-serif; }
+
+/* Efficiency details: the monospaced readouts are wider than the italic ones,
+   so keep both values inside the card at every width. */
+@media screen and (min-width: 768px) {
+  #{$mil} .grid-stack.hb-responsive-grid > [gs-id="efficiency"] .card {
+    padding-left: 14px !important;
+    padding-right: 14px !important;
+  }
+  #{$mil} [gs-id="efficiency"] .hb-eff-details { gap: 8px; }
+  #{$mil} [gs-id="efficiency"] .hb-eff-details .hb-mid {
+    font-size: 16px;
+    letter-spacing: -0.6px;
+  }
+}
+@media screen and (min-width: 1200px) and (max-width: 1359px) {
+  #{$mil} [gs-id="efficiency"] .hb-eff-details .hb-mid {
+    font-size: 14px;
+    letter-spacing: -0.8px;
+  }
+}
+@media screen and (max-width: 767px) {
+  #{$mil} .grid-stack.hb-responsive-grid > [gs-id="efficiency"] .hb-eff-details .hb-mid {
+    font-size: 17px;
+    letter-spacing: -0.5px;
+  }
+}
