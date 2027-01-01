@@ -7,6 +7,7 @@ import { catchError, tap } from 'rxjs/operators';
 export interface ThemeSettings {
   colorScheme: string;
   primaryColor: string;
+  dashboardTheme?: string;
 }
 
 @Injectable({
@@ -37,10 +38,10 @@ export class ThemeService {
   saveThemeSettings(settings: ThemeSettings): Observable<void> {
     if (!environment.mock) {
       return this.http.post<void>('/api/theme', settings).pipe(
-        tap(() => this.themeSettingsSubject.next(settings))
+        tap(() => this.themeSettingsSubject.next({ ...this.themeSettingsSubject.value, ...settings }))
       );
     } else {
-      this.themeSettingsSubject.next(settings);
+      this.themeSettingsSubject.next({ ...this.themeSettingsSubject.value, ...settings });
       return of(void 0);
     }
   }

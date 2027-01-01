@@ -1,5 +1,8 @@
 <div class="layout-topbar">
   <a routerLink="" class="hb-brand">
+    @if (dashboardTheme.isMilspec) {
+      <img [src]="milspecEmblem" alt="Honey Badger emblem" class="hb-brand-emblem" />
+    }
     <div class="hb-brand-text">
       <div class="hb-brand-title">HONEY BADGER</div>
       <div class="hb-brand-tagline">HONEY BADGER Z1 // BM1746 // FLEET MONITOR</div>

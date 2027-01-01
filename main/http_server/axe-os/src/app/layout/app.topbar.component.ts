@@ -14,6 +14,7 @@ import { TooltipDirective } from '../directives/tooltip.directive';
 import { WifiIconComponent } from '../components/wifi-icon/wifi-icon.component';
 import { CheckboxComponent } from '../components/checkbox/checkbox.component';
 import { FormsModule } from '@angular/forms';
+import { DashboardThemeService, MILSPEC_EMBLEM } from '../services/dashboard-theme.service';
 
 @Component({
   selector: 'app-topbar',
@@ -43,6 +44,7 @@ export class AppTopBarComponent implements OnInit, OnDestroy {
     private toastr: ToastrService,
     private sensitiveData: SensitiveData,
     public dashboardEdit: DashboardEditService,
+    public dashboardTheme: DashboardThemeService,
     private cdr: ChangeDetectorRef,
   ) {
     this.info$ = this.liveDataService.info$;
@@ -196,4 +198,6 @@ export class AppTopBarComponent implements OnInit, OnDestroy {
       });
     }
   }
+
+  readonly milspecEmblem = MILSPEC_EMBLEM;
 }

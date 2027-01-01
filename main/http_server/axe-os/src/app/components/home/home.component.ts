@@ -1,3 +1,4 @@
+import { DashboardThemeService, MILSPEC_EMBLEM } from 'src/app/services/dashboard-theme.service';
 import { Component, OnInit, ViewChild, Input, OnDestroy, ElementRef, HostListener, effect, NgZone, ChangeDetectionStrategy, ChangeDetectorRef } from '@angular/core';
 import { map, Observable, shareReplay, Subscription, switchMap, tap, first, Subject, takeUntil, BehaviorSubject, filter, combineLatest, finalize, catchError, of, startWith } from 'rxjs';
 import { HttpErrorResponse } from '@angular/common/http';
@@ -95,6 +96,26 @@ const hbGlowPlugin = {
     const ctx = chart.ctx;
     const radius = chart.width < 500 ? 11 : 14;
     ctx.save();
+    if (hbMilspec()) {
+      const r = chart.width < 500 ? 7 : 9;
+      ctx.strokeStyle = '#E0BE70';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(point.x, point.y, r, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(point.x - r - 5, point.y); ctx.lineTo(point.x - r + 2, point.y);
+      ctx.moveTo(point.x + r - 2, point.y); ctx.lineTo(point.x + r + 5, point.y);
+      ctx.moveTo(point.x, point.y - r - 5); ctx.lineTo(point.x, point.y - r + 2);
+      ctx.moveTo(point.x, point.y + r - 2); ctx.lineTo(point.x, point.y + r + 5);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(point.x, point.y, 3, 0, Math.PI * 2);
+      ctx.fillStyle = '#F0EDDF';
+      ctx.fill();
+      ctx.restore();
+      return;
+    }
     const glow = ctx.createRadialGradient(point.x, point.y, 0, point.x, point.y, radius);
     glow.addColorStop(0, 'rgba(248, 4, 33, 0.65)');
     glow.addColorStop(0.45, 'rgba(248, 4, 33, 0.28)');
@@ -114,6 +135,10 @@ const hbGlowPlugin = {
   }
 };
 Chart.register(hbGlowPlugin);
+
+function hbMilspec(): boolean {
+  return typeof document !== 'undefined' && document.documentElement.getAttribute('data-theme') === 'milspec';
+}
 
 const DASHBOARD_LAYOUT_KEY = 'DASHBOARD_LAYOUT_V1';
 const HIDDEN_WIDGETS_KEY = 'DASHBOARD_HIDDEN_WIDGETS';
@@ -307,6 +332,7 @@ export class HomeComponent implements OnInit, OnDestroy {
     private fb: FormBuilder,
     private systemService: SystemApiService,
     private themeService: ThemeService,
+    public dashboardTheme: DashboardThemeService,
     private quickLinkService: QuicklinkService,
     private titleService: Title,
     private loadingService: LoadingService,
@@ -357,6 +383,12 @@ export class HomeComponent implements OnInit, OnDestroy {
       .subscribe(id => this.toggleWidgetVisibility(id));
 
     this.themeService.getThemeSettings()
+      .pipe(takeUntil(this.destroy$))
+      .subscribe(() => {
+        this.updateChartColors();
+      });
+
+    this.dashboardTheme.theme$
       .pipe(takeUntil(this.destroy$))
       .subscribe(() => {
         this.updateChartColors();
@@ -685,7 +717,15 @@ export class HomeComponent implements OnInit, OnDestroy {
         };
       });
 
-    const muted: Record<string, { color: string; dash?: number[] }> = {
+    const mil = hbMilspec();
+    const muted: Record<string, { color: string; dash?: number[] }> = mil ? {
+      hashrate_1m: { color: '#82906A', dash: [5, 4] },
+      hashrate_10m: { color: '#C9B48A' },
+      hashrate_1h: { color: '#8D8974', dash: [2, 4] },
+      asicTemp: { color: '#A3B182' },
+      asicTemp2: { color: '#8F9C74', dash: [6, 4] },
+      vrTemp: { color: '#B8A58E', dash: [6, 4] },
+    } : {
       hashrate_1m: { color: '#668B99', dash: [5, 4] },
       hashrate_10m: { color: '#96938E' },
       hashrate_1h: { color: '#666666', dash: [2, 4] },
@@ -693,12 +733,12 @@ export class HomeComponent implements OnInit, OnDestroy {
       asicTemp2: { color: '#7A9BAA', dash: [6, 4] },
       vrTemp: { color: '#8D78A8', dash: [6, 4] },
     };
-    const fallbackMuted = ['#668B99', '#96938E', '#666666', '#4D8496', '#8D78A8'];
+    const fallbackMuted = mil ? ['#82906A', '#C9B48A', '#8D8974', '#A3B182', '#B8A58E'] : ['#668B99', '#96938E', '#666666', '#4D8496', '#8D78A8'];
 
     return entries.map(({ labelKey, label, index, hidden }) => {
       const main = isY1 && index === 0 && !isScatter;
       const style = muted[labelKey] ?? { color: fallbackMuted[index % fallbackMuted.length] };
-      const borderColor = main ? '#F80421' : style.color;
+      const borderColor = main ? (mil ? '#E0BE70' : '#F80421') : style.color;
       const data = this.chartDatasets[labelKey] || (this.chartDatasets[labelKey] = []);
 
       return {
@@ -709,7 +749,7 @@ export class HomeComponent implements OnInit, OnDestroy {
         fill: main,
         backgroundColor: main ? (context: any) => this.redAreaGradient(context) : 'transparent',
         borderColor,
-        pointBackgroundColor: main ? '#FF5270' : borderColor,
+        pointBackgroundColor: main ? (mil ? '#F0EDDF' : '#FF5270') : borderColor,
         pointBorderColor: borderColor,
         tension: 0,
         showLine,
@@ -731,7 +771,7 @@ export class HomeComponent implements OnInit, OnDestroy {
   private redAreaGradient(context: any): any {
     const chart = context.chart;
     const area = chart.chartArea;
-    if (!area) return 'rgba(248, 4, 33, 0.18)';
+    if (!area) return hbMilspec() ? 'rgba(224, 190, 112, 0.16)' : 'rgba(248, 4, 33, 0.18)';
     let top = area.bottom;
     try {
       const meta = chart.getDatasetMeta(context.datasetIndex);
@@ -741,6 +781,11 @@ export class HomeComponent implements OnInit, OnDestroy {
     } catch (_) {}
     if (top >= area.bottom) top = area.top;
     const gradient = chart.ctx.createLinearGradient(0, top, 0, area.bottom);
+    if (hbMilspec()) {
+      gradient.addColorStop(0, 'rgba(224, 190, 112, 0.18)');
+      gradient.addColorStop(1, 'rgba(224, 190, 112, 0.12)');
+      return gradient;
+    }
     gradient.addColorStop(0, 'rgba(248, 4, 33, 0.46)');
     gradient.addColorStop(0.55, 'rgba(248, 4, 33, 0.18)');
     gradient.addColorStop(1, 'rgba(248, 4, 33, 0)');
@@ -796,13 +841,18 @@ export class HomeComponent implements OnInit, OnDestroy {
 
     // Update chart options
     if (this.chartOptions) {
-      this.chartOptions.scales.x.ticks.color = '#969696';
-      this.chartOptions.scales.x.grid.color = surfaceBorder;
-      this.chartOptions.scales.y.ticks.color = '#969696';
-      this.chartOptions.scales.y.grid.color = surfaceBorder;
+      const tick = hbMilspec() ? '#C6BEA6' : '#969696';
+      const grid = hbMilspec() ? '#505540' : surfaceBorder;
+      this.chartOptions.scales.x.ticks.color = tick;
+      this.chartOptions.scales.x.grid.color = grid;
+      this.chartOptions.scales.y.ticks.color = tick;
+      this.chartOptions.scales.y.grid.color = grid;
       // Match each axis to the colour of the series it scales.
-      this.chartOptions.scales.y2.ticks.color = '#969696';
-      this.chartOptions.scales.y2.grid.color = surfaceBorder;
+      this.chartOptions.scales.y2.ticks.color = tick;
+      this.chartOptions.scales.y2.grid.color = grid;
+      if (this.chartOptions.plugins?.legend?.labels) {
+        this.chartOptions.plugins.legend.labels.color = hbMilspec() ? '#C6BEA6' : '#A0A0A0';
+      }
     }
 
     // Force chart update
@@ -873,7 +923,7 @@ export class HomeComponent implements OnInit, OnDestroy {
                   const main = !!ds.hbMain;
                   return {
                     ...item,
-                    fontColor: main ? '#FFFFFF' : '#A0A0A0',
+                    fontColor: hbMilspec() ? (main ? '#F0EDDF' : '#C6BEA6') : (main ? '#FFFFFF' : '#A0A0A0'),
                     lineWidth: main ? 4 : 1.5,
                     strokeStyle: ds.borderColor,
                     fillStyle: ds.borderColor,
@@ -2066,4 +2116,6 @@ export class HomeComponent implements OnInit, OnDestroy {
         return value.toLocaleString(undefined, { useGrouping: false, maximumFractionDigits: args?.tickmark ? undefined : settings.precision }) + settings.suffix;
     }
   }
+
+  readonly milspecEmblem = MILSPEC_EMBLEM;
 }

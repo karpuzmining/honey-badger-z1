@@ -1,0 +1,666 @@
+/* Mil-Spec alternate dashboard theme for the Honey Badger Z1.
+ * Selected by the user on the Theme page or in the sidebar. Everything here is
+ * scoped to html[data-theme="milspec"], so the Standard theme is unchanged.
+ * Palette taken from the mil-spec mockup: sand, olive drab, near-black, cream, amber. */
+
+@font-face {
+  font-family: 'HB Stencil';
+  src: url('/assets/hb/black-ops-one.woff') format('woff');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'HB Condensed';
+  src: url('/assets/hb/barlow-condensed-medium.woff') format('woff');
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'HB Condensed';
+  src: url('/assets/hb/barlow-condensed-semibold.woff') format('woff');
+  font-weight: 600;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'HB Mono';
+  src: url('/assets/hb/ibm-plex-mono-semibold.woff') format('woff');
+  font-weight: 600;
+  font-style: normal;
+  font-display: swap;
+}
+
+/* Elements that only exist for the Mil-Spec theme. */
+.hb-brand-emblem,
+.hb-hero-stencil { display: none; }
+
+/* Theme picker (sidebar and Theme page). */
+.hb-theme-picker {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid #343434;
+}
+.hb-theme-picker-label {
+  font-size: 14px;
+  color: #c6c6c6;
+  margin-bottom: 8px;
+}
+.hb-theme-picker-options {
+  display: grid;
+  gap: 5px;
+}
+.hb-theme-picker-options button {
+  background: #111;
+  border: 1px solid #444;
+  padding: 7px;
+  border-radius: 7px;
+  cursor: pointer;
+  font-size: 15px;
+  color: #fff;
+  font-family: var(--hb-display);
+  font-style: italic;
+  font-weight: 700;
+  text-transform: uppercase;
+}
+.hb-theme-picker-options button[aria-pressed="true"] {
+  background: #62D6F9;
+  color: #000;
+  border-color: #62D6F9;
+}
+app-design .hb-theme-picker {
+  margin: 0 0 22px;
+  padding: 0 0 18px;
+}
+app-design .hb-theme-picker-options {
+  display: flex;
+  gap: 8px;
+}
+app-design .hb-theme-picker-options button { min-width: 130px; padding: 8px 14px; }
+
+@media screen and (max-width: 767px) {
+  .layout-sidebar .hb-theme-picker {
+    margin: 8px 0 0;
+    padding: 8px 2px 0;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .layout-sidebar .hb-theme-picker-label { margin: 0; }
+  .layout-sidebar .hb-theme-picker-options { display: flex; flex: 1; }
+  .layout-sidebar .hb-theme-picker-options button { flex: 1; }
+}
+
+$mil: 'html[data-theme="milspec"]';
+
+#{$mil} {
+  --hb-bg: #141610;
+  --hb-blue: #C9B48A;
+  --hb-red: #E0BE70;
+  --hb-muted: #C3BBA3;
+  --hb-line: #555A40;
+  --hb-panel: #252A1C;
+  --hb-sand: #C9B48A;
+  --hb-amber: #E0BE70;
+  --hb-cream: #F0EDDF;
+  --hb-fault: #C96A5B;
+  --hb-display: 'HB Stencil', sans-serif;
+  --hb-text: 'HB Condensed', sans-serif;
+  --hb-mono: 'HB Mono', monospace;
+
+  --color-bg-content: #141610;
+  --color-bg-card: #252A1C;
+  --color-border-content: #4E543C;
+  --card-border: #4E543C;
+  --surface-border: #4E543C;
+  --color-text-main: #F0EDDF;
+  --color-text-secondary: #C3BBA3;
+  --color-overlay-select-bg: #171A12;
+  --color-overlay-select-border: #62664C;
+  --color-bg-hover: rgba(201, 180, 138, 0.14);
+  --color-primary: #C9B48A !important;
+  --color-primary-text: #111111;
+  --border-radius: 0px;
+  --hb-radius: 0px;
+  --font-family: 'HB Condensed', sans-serif;
+  --slider-bg: #15170F;
+  --color-message-warn-bg: #2A1A16;
+  --color-message-warn-text: #C96A5B;
+  --color-message-warn-border: #7A443B;
+  --color-message-error-bg: #2A1A16;
+  --color-message-error-text: #C96A5B;
+  --color-message-error-border: #C96A5B;
+  --color-message-info-bg: #2D3422;
+  --color-message-info-text: #C9B48A;
+  --color-message-info-border: #707456;
+  --color-message-success-bg: #2D3422;
+  --color-message-success-text: #C9B48A;
+  --color-message-success-border: #707456;
+}
+
+#{$mil}, #{$mil} body {
+  background-color: #141610 !important;
+  color: #F0EDDF !important;
+  font-family: 'HB Condensed', sans-serif !important;
+}
+#{$mil} body {
+  font-size: 17px;
+  background-image:
+    linear-gradient(rgba(201, 180, 138, 0.035) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(201, 180, 138, 0.035) 1px, transparent 1px) !important;
+  background-size: 32px 32px !important;
+}
+#{$mil} .layout-main-container,
+#{$mil} .layout-main { background: transparent !important; }
+
+#{$mil} *, #{$mil} *::before, #{$mil} *::after {
+  border-radius: 0 !important;
+  text-shadow: none !important;
+}
+
+#{$mil} h1, #{$mil} h2, #{$mil} h3, #{$mil} h4, #{$mil} h5,
+#{$mil} .hb-brand-title, #{$mil} .layout-menu a, #{$mil} .card .text-lg, #{$mil} .hb-chart-title {
+  font-family: 'HB Stencil', sans-serif !important;
+  font-weight: 400 !important;
+  font-style: normal !important;
+}
+
+/* Top bar: sand plate */
+#{$mil} .layout-topbar {
+  background: #C9B48A !important;
+  border-bottom: 4px solid #111111 !important;
+  color: #111111;
+}
+#{$mil} .hb-brand { color: #111111; gap: 14px; }
+#{$mil} .hb-brand-emblem {
+  display: block;
+  width: 60px;
+  height: 60px;
+  object-fit: contain;
+  flex: none;
+}
+#{$mil} .hb-brand-text {
+  padding-left: 15px;
+  border-left: 1px solid #6e6349;
+}
+#{$mil} .hb-brand-title {
+  font-size: 28px;
+  letter-spacing: 0.5px;
+  color: #111111;
+}
+#{$mil} .hb-brand-tagline {
+  font-family: 'HB Mono', monospace;
+  font-style: normal;
+  font-weight: 600;
+  font-size: 10px;
+  letter-spacing: 0.25px;
+  color: #302F25;
+}
+#{$mil} .layout-topbar .layout-topbar-button {
+  background: transparent !important;
+  border: 1px solid #4c4737 !important;
+  color: #111111 !important;
+}
+#{$mil} .layout-topbar .hb-hostname {
+  background: transparent;
+  border: 1px solid #4c4737;
+  color: #111111;
+  font-family: 'HB Mono', monospace;
+  font-style: normal;
+  font-weight: 600;
+  font-size: 12px;
+  padding: 6px 10px;
+}
+#{$mil} .hb-plate {
+  font-family: 'HB Mono', monospace;
+  font-size: 10px;
+  color: #302F25;
+  font-weight: 600;
+  letter-spacing: 0;
+}
+#{$mil} .hb-icon-btn {
+  background: #252A1C;
+  border: 1px solid #252A1C;
+  color: #F0EDDF;
+}
+#{$mil} .hb-icon-blue, #{$mil} .hb-icon-blue * { color: #E0BE70 !important; }
+
+/* Sidebar */
+#{$mil} .layout-sidebar {
+  background: #1C1F16 !important;
+  border: 1px solid #555A40 !important;
+}
+#{$mil} .layout-menu ul a,
+#{$mil} .layout-menu a {
+  font-family: 'HB Condensed', sans-serif !important;
+  font-size: 18px;
+  font-weight: 600 !important;
+  font-style: normal !important;
+  letter-spacing: 0.8px;
+  color: #E4DEC9 !important;
+  border-left: 3px solid transparent !important;
+}
+#{$mil} .layout-menu ul a:hover {
+  background: #343B27 !important;
+  color: #F0EDDF !important;
+}
+#{$mil} .layout-menu ul a.active-route {
+  background: #C9B48A !important;
+  color: #111111 !important;
+  border-left-color: #111111 !important;
+}
+#{$mil} .layout-menu ul a.active-route i,
+#{$mil} .layout-menu ul a.active-route .layout-menuitem-icon { color: #111111 !important; }
+#{$mil} .layout-menu .menu-separator { border-top-color: #555A40; }
+
+#{$mil} .hb-theme-picker {
+  margin-top: 16px;
+  padding: 12px 10px;
+  border: 1px dashed #77785A;
+  background: #252A1C;
+}
+#{$mil} .hb-theme-picker-label {
+  font: 600 11px 'HB Mono', monospace;
+  text-transform: uppercase;
+  letter-spacing: 1px;
+  color: #C9B48A;
+}
+#{$mil} .hb-theme-picker-options button {
+  cursor: pointer;
+  padding: 7px 8px;
+  border: 1px solid #60644B;
+  background: #171A12;
+  color: #E4DEC9;
+  font: 600 16px 'HB Condensed', sans-serif;
+  font-style: normal;
+  text-transform: uppercase;
+  letter-spacing: 0.6px;
+  text-align: left;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+#{$mil} .hb-theme-picker-options button::before {
+  content: "";
+  width: 9px;
+  height: 9px;
+  border: 1px solid currentColor;
+  flex: none;
+}
+#{$mil} .hb-theme-picker-options button[aria-pressed="true"] {
+  background: #C9B48A;
+  color: #111111;
+  border-color: #C9B48A;
+}
+#{$mil} .hb-theme-picker-options button[aria-pressed="true"]::before {
+  background: #111111;
+  box-shadow: inset 0 0 0 2px #C9B48A;
+}
+#{$mil} app-design .hb-theme-picker-options button { justify-content: center; }
+
+/* Cards with corner brackets */
+#{$mil} .card {
+  position: relative;
+  background: #252A1C !important;
+  border: 1px solid #4E543C !important;
+  box-shadow: none !important;
+  color: #F0EDDF !important;
+}
+#{$mil} .grid-stack-item-content { overflow: visible; }
+#{$mil} .card::after {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  pointer-events: none;
+  z-index: 4;
+  background:
+    linear-gradient(#C9B48A, #C9B48A) left top / 13px 2px no-repeat,
+    linear-gradient(#C9B48A, #C9B48A) left top / 2px 13px no-repeat,
+    linear-gradient(#C9B48A, #C9B48A) right top / 13px 2px no-repeat,
+    linear-gradient(#C9B48A, #C9B48A) right top / 2px 13px no-repeat,
+    linear-gradient(#C9B48A, #C9B48A) left bottom / 13px 2px no-repeat,
+    linear-gradient(#C9B48A, #C9B48A) left bottom / 2px 13px no-repeat,
+    linear-gradient(#C9B48A, #C9B48A) right bottom / 13px 2px no-repeat,
+    linear-gradient(#C9B48A, #C9B48A) right bottom / 2px 13px no-repeat;
+}
+#{$mil} .card h4,
+#{$mil} .card h5,
+#{$mil} .card .text-lg,
+#{$mil} .hb-chart-title {
+  color: #C9B48A !important;
+  font-size: 18px;
+  letter-spacing: 0.2px;
+}
+#{$mil} .card h4::before,
+#{$mil} .grid-stack-item .card > div > span.text-lg::before,
+#{$mil} .grid-stack-item .card span.block.text-lg::before,
+#{$mil} .hb-chart-title::before { display: none !important; }
+
+/* Hero */
+#{$mil} .hb-hero {
+  background: #23271A !important;
+  border: 1px solid #77704F !important;
+}
+#{$mil} .hb-hero-art {
+  position: relative;
+  border-right: 1px solid #555A40;
+  background-color: #343B25;
+  background-image:
+    linear-gradient(rgba(201, 180, 138, 0.10) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(201, 180, 138, 0.10) 1px, transparent 1px);
+  background-size: 20px 20px;
+  padding: 24px;
+}
+#{$mil} .hb-hero-art img.hb-hero-emblem {
+  width: min(330px, 86%);
+  height: auto;
+  aspect-ratio: 1;
+  object-fit: contain;
+}
+#{$mil} .hb-hero-title {
+  border-bottom: 2px solid #C9B48A;
+}
+#{$mil} .hb-hero-wordmark { display: none !important; }
+#{$mil} .hb-hero-stencil {
+  display: block;
+  font: 400 47px/1 'HB Stencil', sans-serif;
+  letter-spacing: 1px;
+  color: #F0EDDF;
+  white-space: nowrap;
+}
+#{$mil} .hb-hero-stencil i { font-style: normal; color: #C9B48A; }
+#{$mil} .hb-run {
+  font-family: 'HB Mono', monospace;
+  font-style: normal;
+  font-weight: 600;
+  font-size: 15px;
+  padding: 8px 13px;
+  border: 1px solid #8D9670;
+  background: #3D452B;
+  color: #F0EDDF;
+  letter-spacing: 1px;
+}
+#{$mil} .hb-dot { background: #B4BE83; box-shadow: none; }
+#{$mil} .hb-hash-label {
+  font-family: 'HB Stencil', sans-serif;
+  font-style: normal;
+  font-weight: 400;
+  font-size: 21px;
+  color: #C9B48A;
+}
+#{$mil} .hb-error { color: #C3BBA3; text-transform: uppercase; letter-spacing: 0.5px; }
+#{$mil} .hb-error b {
+  color: #C96A5B;
+  font-family: 'HB Mono', monospace;
+  font-size: 13px;
+}
+#{$mil} .zcash-main-hashrate {
+  font-family: 'HB Mono', monospace !important;
+  font-style: normal !important;
+  font-weight: 600 !important;
+  font-size: 124px !important;
+  letter-spacing: -7px;
+  line-height: 1;
+  color: #E0BE70 !important;
+}
+#{$mil} .hb-unit {
+  font-family: 'HB Mono', monospace;
+  font-style: normal;
+  font-weight: 600;
+  font-size: 30px;
+  color: #F0EDDF;
+}
+#{$mil} .hb-expected { color: #C3BBA3; text-transform: uppercase; letter-spacing: 0.6px; }
+#{$mil} .hb-expected b {
+  color: #F0EDDF;
+  font-family: 'HB Mono', monospace;
+  font-style: normal;
+  font-weight: 600;
+  font-size: 18px;
+}
+#{$mil} .hb-averages { border-color: #555A40; }
+#{$mil} .hb-avg + .hb-avg { border-left-color: #555A40; }
+#{$mil} .hb-avg span {
+  color: #C3BBA3;
+  font: 600 11px 'HB Mono', monospace;
+  text-transform: uppercase;
+}
+#{$mil} .hb-avg b {
+  font-family: 'HB Mono', monospace;
+  font-style: normal;
+  font-weight: 600;
+  font-size: 20px;
+  letter-spacing: -0.6px;
+  color: #F0EDDF;
+}
+#{$mil} .hb-pool-credit { color: #C3BBA3; text-transform: uppercase; letter-spacing: 0.5px; }
+#{$mil} .hb-pool-credit b {
+  font-family: 'HB Mono', monospace;
+  font-style: normal;
+  font-weight: 600;
+  font-size: 18px;
+  color: #C9B48A;
+}
+
+/* Numbers */
+#{$mil} .grid-stack-item .text-2xl,
+#{$mil} .grid-stack-item .font-medium.text-2xl,
+#{$mil} [gs-id="fan"] h6 span {
+  font-family: 'HB Mono', monospace !important;
+  font-style: normal !important;
+  font-weight: 600 !important;
+  font-size: 36px !important;
+  letter-spacing: -1.5px;
+  color: #F0EDDF !important;
+}
+#{$mil} .hb-unit-small {
+  font-family: 'HB Condensed', sans-serif;
+  font-style: normal;
+  color: #C3BBA3;
+}
+#{$mil} .text-secondary { color: #C3BBA3 !important; }
+#{$mil} .text-primary { color: #F0EDDF !important; }
+
+#{$mil} .hb-tag {
+  border: 1px solid #707456;
+  background: #343B25;
+  color: #E4DEC9;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+  font-family: 'HB Condensed', sans-serif;
+}
+
+#{$mil} app-progressbar .bg-progressbar-value { background: #C9B48A !important; }
+#{$mil} app-progressbar .bg-progressbar { background: #15170F !important; border: 1px solid #111; }
+#{$mil} app-progressbar.hb-red-bar .bg-progressbar-value { background: #E0BE70 !important; }
+
+#{$mil} .text-green-500, #{$mil} .text-green-800, #{$mil} .text-yellow-500,
+#{$mil} .text-orange-500, #{$mil} .text-orange-600, #{$mil} .text-amber-500 { color: #C9B48A !important; }
+#{$mil} .bg-green-500, #{$mil} .bg-amber-500, #{$mil} .bg-green-100, #{$mil} .bg-yellow-100 {
+  background: #2D3422 !important;
+  color: #C9B48A !important;
+}
+#{$mil} .bg-green-500, #{$mil} .bg-amber-500 { border-color: #707456; }
+#{$mil} [class*="bg-yellow"], #{$mil} [class*="bg-amber"], #{$mil} [class*="bg-green"], #{$mil} [class*="bg-orange"] {
+  background: #2D3422 !important;
+  background-color: #2D3422 !important;
+  color: #C9B48A !important;
+  border-color: #707456 !important;
+}
+#{$mil} [class*="text-yellow"], #{$mil} [class*="text-amber"], #{$mil} [class*="text-green"],
+#{$mil} [class*="text-orange"], #{$mil} [class*="text-lime"] { color: #C9B48A !important; }
+
+#{$mil} input[type="text"], #{$mil} input[type="number"], #{$mil} input[type="password"],
+#{$mil} select, #{$mil} textarea {
+  background: #171A12 !important;
+  border: 1px solid #62664C !important;
+  color: #F0EDDF !important;
+  font-family: 'HB Condensed', sans-serif !important;
+}
+
+#{$mil} [gs-id="misc"] .card { background: #1C1F16 !important; }
+#{$mil} [gs-id="misc"] .card > div { border-left-color: #555A40; }
+
+/* Power and heat icon tints: shift the red/blue icons toward sand and amber. */
+#{$mil} .hb-lcd-icon { filter: sepia(0.6) saturate(0.7) hue-rotate(5deg) brightness(1.05); }
+
+@media screen and (max-width: 1200px) {
+  #{$mil} .zcash-main-hashrate { font-size: 94px !important; letter-spacing: -4px; }
+}
+
+@media screen and (max-width: 767px) {
+  #{$mil} body { font-size: 16px; }
+  #{$mil} .layout-topbar { padding: 10px 12px 9px !important; }
+  #{$mil} .hb-brand {
+    grid-template-columns: 49px minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 10px;
+  }
+  #{$mil} .hb-brand-emblem { width: 49px; height: 49px; grid-column: 1; grid-row: 1; }
+  #{$mil} .hb-brand-text {
+    grid-column: 2;
+    grid-row: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 4px;
+    padding: 0;
+    border: 0;
+  }
+  #{$mil} .hb-brand-title { display: block; font-size: 23px; }
+  #{$mil} .hb-brand-tagline { font-size: 8.6px; letter-spacing: 0; }
+  #{$mil} .hb-zcash-logo { grid-column: 3; grid-row: 1; width: 34px; height: 34px; }
+  #{$mil} .hb-top-actions { border-top: 1px solid #756A50; }
+  #{$mil} .hb-plate { font-size: 12px; }
+  #{$mil} .layout-menu ul a { font-size: 15px !important; letter-spacing: 0.2px; border-left: 0 !important; }
+  #{$mil} .layout-sidebar .hb-theme-picker {
+    margin: 8px 0 0;
+    padding: 9px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  #{$mil} .layout-sidebar .hb-theme-picker-label { margin: 0; flex: none; }
+  #{$mil} .layout-sidebar .hb-theme-picker-options { display: flex; flex: 1; gap: 5px; }
+  #{$mil} .layout-sidebar .hb-theme-picker-options button { flex: 1; justify-content: center; font-size: 15px; }
+
+  #{$mil} .hb-hero-art { padding: 8px; border-right: 0; }
+  #{$mil} .hb-hero-art img.hb-hero-emblem { width: 150px; }
+  #{$mil} .hb-hero-stencil { font-size: 23px; letter-spacing: 0; }
+  #{$mil} .hb-run { font-size: 13px; padding: 6px 10px; }
+  #{$mil} .hb-hash-head { border-top: 2px solid #C9B48A; }
+  #{$mil} .hb-hash-label { font-size: 18px; }
+  #{$mil} .zcash-main-hashrate { font-size: 64px !important; letter-spacing: -3.5px; }
+  #{$mil} .hb-unit { font-size: 20px; }
+  #{$mil} .hb-expected b { font-size: 13px; }
+  #{$mil} .hb-avg b { font-size: 16px; }
+  #{$mil} .hb-pool-credit b { font-size: 15px; }
+  #{$mil} .grid-stack-item .text-2xl,
+  #{$mil} .grid-stack-item .font-medium.text-2xl,
+  #{$mil} [gs-id="fan"] h6 span { font-size: 32px !important; }
+  #{$mil} .card h4, #{$mil} .card .text-lg, #{$mil} .hb-chart-title { font-size: 16px; }
+}
+
+/* Card readouts: monospace, upright, flat olive boxes. */
+#{$mil} .zcash-dashboard .hb-power-box {
+  border-color: #656347;
+  background: #302F22 !important;
+}
+#{$mil} .zcash-dashboard .hb-power-output {
+  border-color: #566044;
+  background: #2D3422 !important;
+}
+#{$mil} .zcash-dashboard .hb-power-label {
+  color: #F0EDDF !important;
+  font-family: 'HB Condensed', sans-serif !important;
+  text-transform: uppercase;
+  letter-spacing: 0.45px;
+}
+#{$mil} .zcash-dashboard .hb-power-value,
+#{$mil} .zcash-dashboard .hb-fan-percent,
+#{$mil} [gs-id="fan"] .hb-fan-percent {
+  font-family: 'HB Mono', monospace !important;
+  font-style: normal !important;
+  font-weight: 600 !important;
+  font-size: 36px !important;
+  letter-spacing: -1.5px;
+  line-height: 1.1;
+}
+#{$mil} .zcash-dashboard .hb-power-value small,
+#{$mil} .zcash-dashboard .hb-fan-percent small {
+  font-family: 'HB Condensed', sans-serif;
+  font-style: normal;
+  font-size: 20px;
+}
+#{$mil} .zcash-dashboard .hb-power-sub { text-transform: uppercase; letter-spacing: 0.3px; }
+#{$mil} .zcash-dashboard .card h6.hb-metric-line {
+  font-family: 'HB Condensed', sans-serif !important;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+}
+#{$mil} .zcash-dashboard .card h6.hb-metric-line > span:last-child {
+  font-family: 'HB Mono', monospace;
+  font-style: normal;
+  font-weight: 600;
+  font-size: 17px;
+  letter-spacing: -0.3px;
+  color: #F0EDDF;
+}
+#{$mil} .zcash-dashboard .card .hb-heat-content h6.hb-metric-line > span:last-child {
+  color: #C9B48A;
+  font-size: 22px;
+}
+#{$mil} .zcash-dashboard .card .hb-heat-vr h6.hb-metric-line > span:last-child { color: #E0BE70; }
+#{$mil} .zcash-dashboard .hb-danger { color: #C96A5B; }
+#{$mil} .zcash-dashboard [gs-id="blockheader"] .card > .flex > div.cursor-pointer,
+#{$mil} .zcash-dashboard .hb-block-amount {
+  font-family: 'HB Mono', monospace;
+  font-style: normal;
+  font-weight: 600;
+  font-size: 18px;
+}
+#{$mil} .zcash-dashboard :is([gs-id="pool"], [gs-id="blockheader"], [gs-id="registers"]) > .grid-stack-item-content > .card > .flex {
+  border-bottom: 1px dashed #494E37;
+  font-family: 'HB Mono', monospace;
+  font-size: 13px;
+}
+#{$mil} .zcash-dashboard :is([gs-id="pool"], [gs-id="blockheader"], [gs-id="registers"]) > .grid-stack-item-content > .card > .flex > .w-24 {
+  font-family: 'HB Condensed', sans-serif;
+  font-size: 16px;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+}
+#{$mil} .zcash-dashboard [gs-id="pool"] .card > .flex:first-child { border-bottom: 0; }
+#{$mil} .zcash-dashboard [gs-id="misc"] .card > div > div:last-child,
+#{$mil} .zcash-dashboard [gs-id="misc"] .card > div > div:last-child span,
+#{$mil} .zcash-dashboard [gs-id="misc"] .card b {
+  font-family: 'HB Mono', monospace !important;
+  font-style: normal !important;
+  font-weight: 600 !important;
+  font-size: 14px !important;
+  letter-spacing: -0.3px;
+}
+#{$mil} .hb-mid, #{$mil} .hb-eff-details, #{$mil} .grid-stack-item .text-xl {
+  font-family: 'HB Mono', monospace;
+  font-style: normal;
+}
+#{$mil} .hb-warn-text { color: #C96A5B; }
+#{$mil} .zcash-dashboard .hb-fan-icon {
+  display: grid;
+  place-items: center;
+  width: 66px;
+  height: 66px;
+  border: 1px solid #62664C;
+  color: #C9B48A;
+}
+#{$mil} .zcash-dashboard .hb-fan-icon svg { width: 46px; height: 46px; }
+
+@media screen and (max-width: 767px) {
+  #{$mil} .hb-embedded .hb-plate { white-space: nowrap; font-family: 'HB Condensed', sans-serif; font-size: 14px; }
+  #{$mil} .zcash-dashboard .hb-power-value { font-size: 32px !important; }
+  #{$mil} .zcash-dashboard .card .hb-heat-content h6.hb-metric-line > span:last-child { font-size: 20px; }
+  #{$mil} .zcash-dashboard .hb-fan-icon { display: none; }
+}
+#{$mil} .zcash-dashboard [gs-id="pool"] app-dropdown.w-28 { width: 8.5rem !important; }
+#{$mil} .zcash-dashboard [gs-id="pool"] app-dropdown { font-family: 'HB Condensed', sans-serif; }

@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" class="dark-mode">
+<html lang="en" class="dark-mode" data-theme="standard">
 
 <head>
   <meta charset="utf-8">
@@ -9,6 +9,15 @@
   <link rel="icon" type="image/x-icon" href="favicon.ico">
   <link rel="prefetch" href="/assets/fonts/Nippo-Regular.woff2" as="font" type="font/woff2">
   <link rel="prefetch" href="/assets/fonts/primeicons.woff2" as="font" type="font/woff2">
+  <script>
+    (function () {
+      try {
+        if (localStorage.getItem('hb-dashboard-theme') === 'milspec') {
+          document.documentElement.setAttribute('data-theme', 'milspec');
+        }
+      } catch (e) { }
+    })();
+  </script>
 </head>
 
 <body>

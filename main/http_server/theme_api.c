@@ -4,6 +4,7 @@
 #include "nvs_config.h"
 #include "cJSON.h"
 #include "http_server.h"
+#include <string.h>
 
 static const char *TAG = "theme_api";
 
@@ -20,11 +21,14 @@ esp_err_t theme_get_handler(httpd_req_t *req)
     cJSON *root = cJSON_CreateObject();
     cJSON_AddStringToObject(root, "colorScheme", scheme ? scheme : "");
     cJSON_AddStringToObject(root, "primaryColor", primary_color ? primary_color : "");
+    char *dashboard_theme = nvs_config_get_string(NVS_CONFIG_DASHBOARD_THEME);
+    cJSON_AddStringToObject(root, "dashboardTheme", dashboard_theme ? dashboard_theme : "standard");
 
     esp_err_t res = HTTP_send_json(req, root, &theme_prebuffer_len);
 
     free(scheme);
     free(primary_color);
+    free(dashboard_theme);
 
     cJSON_Delete(root);
 
@@ -63,6 +67,16 @@ esp_err_t theme_post_handler(httpd_req_t *req)
             ESP_LOGW(TAG, "primaryColor: expected string, ignoring");
         } else {
             nvs_config_set_string(NVS_CONFIG_THEME_COLOR, item->valuestring);
+        }
+    }
+
+    if ((item = cJSON_GetObjectItem(root, "dashboardTheme")) != NULL) {
+        if (!cJSON_IsString(item) || item->valuestring == NULL) {
+            ESP_LOGW(TAG, "dashboardTheme: expected string, ignoring");
+        } else if (strcmp(item->valuestring, "standard") == 0 || strcmp(item->valuestring, "milspec") == 0) {
+            nvs_config_set_string(NVS_CONFIG_DASHBOARD_THEME, item->valuestring);
+        } else {
+            ESP_LOGW(TAG, "dashboardTheme: unknown value, ignoring");
         }
     }
 

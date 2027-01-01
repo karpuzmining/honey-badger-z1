@@ -30,10 +30,19 @@
       <div class="grid-stack-item-content">
         <div class="card" [class.hb-hero]="info.ASICModel === 'BM1746'">
           @if (info.ASICModel === 'BM1746') {
-            <div class="hb-hero-art"><img src="assets/hb/badger.webp" alt="Honey Badger with Zcash coin"></div>
+            <div class="hb-hero-art">
+              @if (dashboardTheme.isMilspec) {
+                <img class="hb-hero-emblem" [src]="milspecEmblem" alt="Honey Badger emblem">
+              } @else {
+                <img src="assets/hb/badger.webp" alt="Honey Badger with Zcash coin">
+              }
+            </div>
             <div class="hb-hero-main">
               <div class="hb-hero-title">
-                <img src="assets/hb/z1-wordmark.webp" alt="Z1 Mini">
+                @if (dashboardTheme.isMilspec) {
+                  <span class="hb-hero-stencil" aria-label="Z1 Mini">Z1 MINI <i>//</i></span>
+                }
+                <img class="hb-hero-wordmark" src="assets/hb/z1-wordmark.webp" alt="Z1 Mini">
                 <span class="hb-run"><i class="hb-dot"></i>{{ info.miningPaused ? 'PAUSED' : (info.z1Ramping ? 'STARTING' : 'RUN') }}</span>
               </div>
               <div class="hb-hash-head">
